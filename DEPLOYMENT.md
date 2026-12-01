@@ -120,6 +120,7 @@ All keys must be strings inside a single JSON object:
 ```
 
 #### Field Specifications:
+- `NEW_RELIC_LICENSE_KEY` (optional): a New Relic license (ingest) key. When present, the API and the worker send structured logs to the New Relic Log API. When absent, nothing is sent. Add `"NEW_RELIC_REGION": "eu"` for an EU account (default `us`). See [New Relic logs](#new-relic-logs).
 - `SDK_TOKEN_SECRET`, `AUTH_TOKEN_SECRET`, `EMAIL_API_KEY`: At least 32 cryptographically random characters. Do not use prefixes like `dev-only-` or `change-me-`.
 - `EVIDENCE_ENCRYPTION_KEY`: Exactly 64 hex characters (32 bytes) for AES-256-GCM. Generate via:
   ```bash
@@ -468,3 +469,43 @@ The SAM stack configures EventBridge schedules to run automated maintenance agai
   2. Run calibration dataset evaluation (`node backend/scripts/evaluate-liveness-dataset.js`).
   3. Generate new policy validation receipts and update `LIVENESS_VALIDATION_RECEIPTS` in Parameter Store.
   4. Update `AWS_PARAMETER_VERSION` and `PROVIDER_MODEL_VERSION` variables, then deploy.
+
+## New Relic logs
+
+Set `NEW_RELIC_LICENSE_KEY` (and `NEW_RELIC_REGION=eu` for an EU account) to turn this on. On AWS the key goes in the runtime parameter; on cPanel or a local run it is a plain environment variable. `NEW_RELIC_APP_NAME` changes the `service` attribute (default `verix-backend`).
+
+Events arrive in the `Log` table with `logtype = 'verix'`. The event name is in both `message` and `event`.
+
+| Event | When |
+| --- | --- |
+| `http.request` | Every finished API request except `/v1/health`: `method`, `route`, `status`, `durationMs`, `errorCode`, `correlationId` |
+| `http.unhandled_error` | A 500. The full stack stays in the function's own log under the same `correlationId` |
+| `tenant.registered`, `tenant.register_failed` | Registration; the failure has a `reason` |
+| `user.logged_in`, `user.login_failed` | Sign-in; the failure `reason` is `unknown_account`, `wrong_password`, `totp_required` or `wrong_totp` |
+| Actions written through `audit()` | For example `session.created`, `user.password_reset`, `face_compare.performed`, `face_compare.failed` |
+| `telemetry.anomaly` | A capture-telemetry risk signal was recorded |
+| `verification.decided` | A verification finished: `decision`, `riskLevel`, `reasonCodes` |
+| `session.expired`, `session.timeout` | Sessions closed by the system |
+| `job.completed`, `job.failed` | Worker jobs: `jobType`, `durationMs`, `attempts`, `exhausted` |
+| `webhook.<stage>` | Webhook delivery stages: `webhookEvent`, `deliveryStatus`, `httpStatus`, `attempt` |
+
+Not sent: the in-flow session steps (`session.submitted`, `session.retry`, `session.consent`, `challenge.*`). Their requests still appear as `http.request` rows.
+
+Example queries:
+
+```sql
+-- registrations per day
+SELECT count(*) FROM Log WHERE logtype = 'verix' AND event = 'tenant.registered' FACET dateOf(timestamp) SINCE 30 days ago
+-- daily active sign-ins
+SELECT uniqueCount(actorId) FROM Log WHERE logtype = 'verix' AND event = 'user.logged_in' FACET dateOf(timestamp) SINCE 30 days ago
+-- failed sign-ins by reason
+SELECT count(*) FROM Log WHERE logtype = 'verix' AND event = 'user.login_failed' FACET reason TIMESERIES SINCE 1 day ago
+-- error rate and latency by route
+SELECT percentage(count(*), WHERE status >= 500), percentile(durationMs, 95) FROM Log WHERE logtype = 'verix' AND event = 'http.request' FACET route SINCE 1 day ago
+-- verification outcomes
+SELECT count(*) FROM Log WHERE logtype = 'verix' AND event = 'verification.decided' FACET decision SINCE 7 days ago
+```
+
+No email address, IP address, request URL, image URL or error message text is sent: only the attributes listed in `backend/src/lib/telemetry.js`. Add a new attribute there before logging it.
+
+On Lambda each invocation sends its events before it returns, which adds one request to New Relic (capped at 0.8 seconds for the API, 3 seconds for the worker) to the response time. After a failed send, events are dropped for 30 seconds instead of waiting again.

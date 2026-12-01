@@ -18,6 +18,9 @@ function logWebhook(stage, details = {}, write = console.info) {
   }
   // Logging must never interrupt delivery or change retry behavior.
   try { write(JSON.stringify(entry)); } catch (_) { /* best effort */ }
+  // renamed: in New Relic "event" is the log event name and "status" is the HTTP status number
+  const { status, event, ...rest } = entry;
+  require("../lib/telemetry").info(`webhook.${stage}`, { ...rest, deliveryStatus: status, webhookEvent: event });
 }
 
 function requestSummary(body) {

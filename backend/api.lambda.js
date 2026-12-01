@@ -36,4 +36,11 @@ function getHandler() {
   return cachedHandler;
 }
 
-exports.handler = async (event, context) => getHandler()(event, context);
+exports.handler = async (event, context) => {
+  try {
+    return await getHandler()(event, context);
+  } finally {
+    // Lambda freezes the process once this returns: anything not sent by then is lost.
+    await require("./src/lib/telemetry").flush();
+  }
+};

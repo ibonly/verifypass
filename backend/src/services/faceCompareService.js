@@ -41,6 +41,7 @@ async function viaProvider(fn) {
   } catch (err) {
     if (err instanceof AppError) throw err;
     console.error("FACE_PROVIDER_ERROR", { err: err.stack });
+    require("../lib/telemetry").error("face_compare.provider_error", err);
     throw new AppError("PROVIDER_UNAVAILABLE");
   }
 }

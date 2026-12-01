@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const { AppError } = require("@verifypass/shared");
+const telemetry = require("../lib/telemetry");
 
 /** Attach a correlation id to every request (PRD §20). */
 function correlationId(req, res, next) {
@@ -24,8 +25,10 @@ function errorHandler(err, req, res, next) {
   const isApp = err instanceof AppError;
   const http = isApp ? err.http : 500;
   const code = isApp ? err.code : "INTERNAL_ERROR";
+  res.locals.errorCode = code; // read by the request log
   if (!isApp) {
     console.error("UNHANDLED_ERROR", { correlationId: req.correlationId, err: err.stack });
+    telemetry.error("http.unhandled_error", err, { correlationId: req.correlationId, method: req.method, errorCode: code });
   }
   res.status(http).json({
     success: false,

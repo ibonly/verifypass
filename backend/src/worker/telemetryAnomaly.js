@@ -204,7 +204,10 @@ async function runTelemetryAnomaly(db, opts = {}) {
       await tx.auditLog.create({ data: { tenantId: f.tenantId, sessionId: f.sessionId, actorType: "system", actorId: "telemetry_anomaly", action: "telemetry.anomaly", metadata: signal, riskEvent: true } });
       return true;
     }).catch(err => { if (err.code === "P2002") return false; throw err; });
-    if (changed) written++;
+    if (changed) {
+      written++;
+      require("../lib/telemetry").warn("telemetry.anomaly", { tenantId: f.tenantId, sessionId: f.sessionId, actorType: "system", action: "telemetry.anomaly", riskEvent: true });
+    }
   }
   return { sampled: true, maxSessions: 5000, maxPerTenant: 1000, duplicateNeighbourWindow: 64, duplicateLinkCap: 10, analysed: withTel.length, flagged: findings.length, written, actionsFitted: Object.keys(stats).length };
 }

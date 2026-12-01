@@ -33,6 +33,7 @@ const config = require("./src/worker/config");
 const { defaultEvidenceKey, runVerification } = require("./src/worker/pipeline");
 const { sendWebhook } = require("./src/worker/webhookDispatcher");
 const { failStuckSubmitted, reclaimStaleJobs } = require("./src/worker/watchdog");
+const telemetry = require("./src/lib/telemetry");
 
 // ---------------------------------------------------------------------------
 // Warm state — survives between invocations on a warm container, so ONNX
@@ -127,13 +128,16 @@ async function drainDbQueue(deps, { maxJobs = 1, maxWebhookJobs = 10, webhookBud
     if (!job) break; // queue drained
     if (webhooksOnly) webhookJobs++;
     const heartbeat = setInterval(() => db.jobQueue.updateMany({ where: { id: job.id, status: "running", lockedBy: owner }, data: { lockedAt: new Date() } }).catch(() => {}), 15000);
+    const jobStarted = now();
     try {
       await runJob({ type: job.type, payload: job.payload }, deps);
       await db.jobQueue.updateMany({ where: { id: job.id, status: "running", lockedBy: owner }, data: { status: "done" } });
       processed++;
+      telemetry.info("job.completed", { jobType: job.type, jobId: job.id, attempts: job.attempts + 1, durationMs: now() - jobStarted });
     } catch (err) {
       if (/^POLICY_VERSION_MISMATCH/.test(err.message)) {
         console.error("POLICY_VERSION_MISMATCH", { jobId: job.id, message: err.message });
+        telemetry.warn("job.policy_version_mismatch", { jobType: job.type, jobId: job.id });
         await db.jobQueue.updateMany({
           where: { id: job.id, status: "running", lockedBy: owner },
           data: {
@@ -148,6 +152,7 @@ async function drainDbQueue(deps, { maxJobs = 1, maxWebhookJobs = 10, webhookBud
         continue;
       }
       const exhausted = job.attempts + 1 >= job.maxAttempts;
+      telemetry.error("job.failed", err, { jobType: job.type, jobId: job.id, attempts: job.attempts + 1, exhausted, durationMs: now() - jobStarted });
       await db.jobQueue.updateMany({
         where: { id: job.id, status: "running", lockedBy: owner },
         data: {
@@ -220,6 +225,14 @@ async function runJob(job, deps) {
  */
 function buildHandler({ deps, execute, enqueue, now = Date.now } = {}) {
   return async function handler(event, context) {
+    try {
+      return await run(event, context);
+    } finally {
+      // Lambda freezes the process once this returns: anything not sent by then is lost.
+      await telemetry.flush({ timeoutMs: 3000 });
+    }
+  };
+  async function run(event, context) {
     if (event?.type === "health" && !execute) {
       // Webhook selfie reads load the shared API config. Check its production
       // requirements before reporting this worker healthy.
@@ -247,8 +260,12 @@ function buildHandler({ deps, execute, enqueue, now = Date.now } = {}) {
     // Direct invoke (EventBridge Scheduler crons)
     if (!event || !Array.isArray(event.Records)) {
       const job = { type: event?.type, payload: event?.payload || {} };
-      const result = await exec(job);
-      return { ok: true, result };
+      try {
+        return { ok: true, result: await exec(job) };
+      } catch (err) {
+        telemetry.error("job.failed", err, { jobType: job.type });
+        throw err;
+      }
     }
 
     // SQS batch — report per-message failures so only failed jobs redeliver
@@ -272,11 +289,12 @@ function buildHandler({ deps, execute, enqueue, now = Date.now } = {}) {
           messageId: record.messageId,
           err: err && err.message
         });
+        telemetry.error("job.failed", err, { jobId: record.messageId });
         batchItemFailures.push({ itemIdentifier: record.messageId });
       }
     }
     return { batchItemFailures };
-  };
+  }
 }
 
 module.exports = { handler: buildHandler(), buildHandler, runJob, drainDbQueue };

@@ -17,6 +17,9 @@ app.disable("x-powered-by");
 app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS) || 1);
 app.use(require("./middleware/cors").cors);
 app.use(securityHeaders);
+// Before the rate limiter, so a 429 still gets a correlation id and a request log entry.
+app.use(correlationId);
+app.use(require("./lib/telemetry").requestLog);
 app.use(limiters.global);
 // Capture and face-compare routes mount their own 12mb body parser per-route,
 // so skip the global parser for them — the first body parser to run wins in
@@ -27,7 +30,6 @@ app.use((req, res, next) => {
   }
   express.json({ limit: "1mb" })(req, res, next);
 });
-app.use(correlationId);
 
 app.use(require("./routes/health"));
 // captures first (public-key SDK routes, per-route auth) — unmatched paths
