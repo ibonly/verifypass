@@ -267,7 +267,7 @@ final finalStatus = await client.waitForResult(
 
 ### Option D: Face Compare (secret key, backend only)
 
-Compare two face photos by URL. This call needs your **secret** API key, so run it on a trusted backend (for example a Dart server), never inside the app you ship: a key bundled in a mobile or web app can be extracted.
+Compare two face photos, each given as a URL or base64. This call needs your **secret** API key, so run it on a trusted backend (for example a Dart server), never inside the app you ship: a key bundled in a mobile or web app can be extracted.
 
 ```dart
 final client = VerifyPassClient(apiBaseUrl: 'https://api.example.com');
@@ -279,6 +279,13 @@ final result = await client.compareFaces(
   image2Url: 'https://cdn.example.com/b.jpg',
 );
 if (result.isMatch) { /* same person */ }
+
+// Base64 against base64 or a URL
+await client.compareFaces(
+  secretKey: secretKey,
+  image1Base64: base64Encode(bytesA),
+  image2Base64: base64Encode(bytesB), // or image2Url: 'https://...'
+);
 
 // An image against the stored selfie of an approved session
 await client.compareFaces(
@@ -297,7 +304,9 @@ final best = batch.bestMatch; // index into candidateUrls, or null
 ```
 
 - `result.status` is `matched`, `review`, `notMatched` or `noFace`. Branch on the status, not the score; treat `review` as not matched unless a person checks it.
-- Images must be public `https` URLs of upright JPEG, PNG or WebP photos with exactly one face.
+- Images are upright JPEG, PNG or WebP photos with exactly one face. Send each as a public `https` URL or as base64 (`image1Base64`, `image2Base64`, batch probe `imageBase64`), never both for one image. Batch candidates are URLs only.
+- With base64 the whole request must stay under 6MB, about 4MB of image data in total. Base64 images are not stored, so the dashboard cannot show or revalidate them.
+- Base64 does not make this safe to call from the app: send the camera bytes to your backend and call from there. The secret key must never ship in an app binary.
 - No liveness check runs: a photo of a person matches that person.
 - A failed call throws `VerifyPassException` with `code` (`VALIDATION_ERROR`, `INVALID_API_KEY`, `SESSION_NOT_FOUND`, `MULTIPLE_FACES_DETECTED`, `RATE_LIMITED`, `PROVIDER_UNAVAILABLE`), `statusCode`, `details` (`field`, `faceCount`) and `retryAfterSeconds` on 429. Bad arguments throw `ArgumentError` before any request. Calls are never retried automatically.
 - In a batch, a bad candidate has `isError` set with `errorCode` and `errorMessage`; the others still return.

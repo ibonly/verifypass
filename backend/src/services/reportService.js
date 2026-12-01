@@ -98,7 +98,7 @@ async function faceCompareLog(scopedDb, { days = 30 } = {}) {
   for (const r of reviewRows) {
     const callId = r.metadata?.callId;
     if (!reviews.has(callId)) reviews.set(callId, []);
-    reviews.get(callId).unshift({ decision: r.metadata.decision, note: r.metadata.note, reviewer: r.metadata.reviewer || r.actorId, createdAt: new Date(r.createdAt).toISOString() });
+    reviews.get(callId).unshift({ id: String(r.id), decision: r.metadata.decision, note: r.metadata.note, reviewer: r.metadata.reviewer || r.actorId, createdAt: new Date(r.createdAt).toISOString() });
   }
   return rows.map((a) => {
     const m = a.metadata || {};

@@ -118,7 +118,7 @@ Runtime logs emit JSON entries with `component: "webhook"`. Search by `eventUid`
 
 ## Standalone face compare
 
-Secret-key endpoints that compare faces outside any session. Images are passed as **https URLs only**; base64 bodies are refused. Every image must contain **exactly one face**.
+Secret-key endpoints that compare faces outside any session. Each image is an **https URL** or **base64** (`image1Base64`, `image2Base64`; batch probe `imageBase64`, candidates are URLs only): exactly one source per image, data URI prefix allowed. A request with base64 must stay under 6MB (the AWS Lambda limit), about 4MB of image data in total; base64 images are not stored, so the dashboard log keeps only their size and SHA-256 and cannot show or revalidate them. Every image must contain **exactly one face**.
 
 ```bash
 # 1:1, two image URLs

@@ -174,40 +174,57 @@ function bestFaceBox({ loc, scores, imgWidth, imgHeight, config }) {
     faces.push({ x1, y1, x2, y2, area, score: top[i].score });
   }
   if (faces.length === 0) return { best: null, count: 0 };
+  const distinct = distinctFaces(faces, config);
+  const best = distinct[0];
+  return {
+    best: { x1: best.x1, y1: best.y1, x2: best.x2, y2: best.y2, area: best.area, score: best.score },
+    count: distinct.length,
+    faces // every post-NMS box, largest first: input for the second look
+  };
+}
+
+/**
+ * Largest face first, then every other DISTINCT, SIGNIFICANT face. Boxes that
+ * overlap an already-counted face are duplicate detections of the same person
+ * (NMS can leave near-duplicates at different scales) and must not read as a
+ * second face; tiny/low-confidence background detections are ignored too. A
+ * genuine second person is large, high-confidence, and spatially separate.
+ * Sorts `faces` in place.
+ */
+function distinctFaces(faces, config = {}) {
   faces.sort((a, b) => b.area - a.area);
   const best = faces[0];
-
-  // Count only DISTINCT, SIGNIFICANT faces. Boxes that overlap the primary face
-  // are duplicate detections of the same person (NMS can leave near-duplicates
-  // at different scales) and must not read as a second face; tiny/low-confidence
-  // background detections are ignored too. A genuine second person is large,
-  // high-confidence, and spatially separate — and still counts.
   const countMinScore = config.countMinScore ?? 0.9;
   const countMinAreaRatio = config.countMinAreaRatio ?? 0.25;
   const maxIoU = config.countMaxIoU ?? 0.2;
-
-  function iou(a, b) {
-    const ix1 = Math.max(a.x1, b.x1), iy1 = Math.max(a.y1, b.y1);
-    const ix2 = Math.min(a.x2, b.x2), iy2 = Math.min(a.y2, b.y2);
-    const iw = Math.max(0, ix2 - ix1), ih = Math.max(0, iy2 - iy1);
-    const inter = iw * ih;
-    const uni = a.area + b.area - inter;
-    return uni > 0 ? inter / uni : 0;
-  }
-
   const distinct = [best];
   for (const f of faces.slice(1)) {
     if (f.score < countMinScore) continue;
     if (f.area < best.area * countMinAreaRatio) continue;
     // Skip if it overlaps any already-counted face (same person detected twice).
-    if (distinct.some((d) => iou(d, f) > maxIoU)) continue;
+    if (distinct.some((d) => boxIoU(d, f) > maxIoU)) continue;
     distinct.push(f);
   }
+  return distinct;
+}
 
-  return {
-    best: { x1: best.x1, y1: best.y1, x2: best.x2, y2: best.y2, area: best.area, score: best.score },
-    count: distinct.length
-  };
+// Second look: the detector fires on hair, jewellery and skin at up to ~0.98,
+// so a box is only trusted as a face when a zoomed re-detection agrees.
+// Measured 2026-11-30: real faces re-detect at >= 0.9999, false boxes at <= 0.976.
+const SECOND_LOOK = Object.freeze({ zoom: 2, minScore: 0.99, minIoU: 0.3, maxCandidates: 4 });
+
+/** 4:3 crop around a face box, `zoom` times its longer side, clamped to the image. Null when too small to crop. */
+function secondLookRect(box, imgWidth, imgHeight, zoom = SECOND_LOOK.zoom) {
+  const side = Math.max(box.x2 - box.x1, box.y2 - box.y1) * zoom;
+  const cx = (box.x1 + box.x2) / 2, cy = (box.y1 + box.y2) / 2;
+  const left = Math.max(0, Math.round(cx - side * 2 / 3)), top = Math.max(0, Math.round(cy - side / 2));
+  const width = Math.min(imgWidth - left, Math.round(side * 4 / 3)), height = Math.min(imgHeight - top, Math.round(side));
+  return width >= 16 && height >= 16 ? { left, top, width, height } : null;
+}
+
+/** True when a face found inside `rect` (crop coordinates) lands on `box` (image coordinates). */
+function secondLookConfirms(box, rect, cropFaces, { minScore = SECOND_LOOK.minScore, minIoU = SECOND_LOOK.minIoU } = {}) {
+  return cropFaces.some((f) => f.score >= minScore && boxIoU(box, { x1: f.x1 + rect.left, y1: f.y1 + rect.top, x2: f.x2 + rect.left, y2: f.y2 + rect.top }) >= minIoU);
 }
 
 /**
@@ -395,6 +412,10 @@ module.exports = {
   definePriorBox,
   decodeBoxes,
   nms,
+  SECOND_LOOK,
+  secondLookRect,
+  secondLookConfirms,
+  distinctFaces,
   bestFaceBox,
   livenessCrop,
   poseCrop,

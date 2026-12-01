@@ -1,10 +1,10 @@
 "use strict";
 
-// Standalone face comparison from image URLs (secret key).
-//   POST /v1/face-compare        { image1Url, image2Url }  or  { image1Url, sessionId }
-//   POST /v1/face-compare/batch  { imageUrl, candidateUrls: [...] }
+// Standalone face comparison (secret key). An image is an https URL or base64.
+//   POST /v1/face-compare        { image1Url | image1Base64, image2Url | image2Base64 | sessionId }
+//   POST /v1/face-compare/batch  { imageUrl | imageBase64, candidateUrls: [...] }
 // Every image must contain exactly one face. No liveness check runs and no
-// image is stored (the audit row keeps the image URLs for dashboard review): a "matched" result is a similarity verdict, not a verification.
+// image is stored (the audit row keeps image URLs, or size and hash for base64): a "matched" result is a similarity verdict, not a verification.
 
 const express = require("express");
 const { requireApiKey } = require("../middleware/auth");
@@ -16,6 +16,8 @@ const { audit } = require("../services/auditLogger");
 const router = express.Router();
 const limiters = standardLimiters();
 router.use(requireApiKey("secret"), tenantScope);
+// Parsed after auth and the rate limit, so only an authenticated, admitted call can send a large body.
+const bigBody = express.json({ limit: "12mb" }); // same as capture uploads; AWS Lambda caps a request at 6MB first
 
 function record(req, metadata, action = "face_compare.performed") {
   return audit({
@@ -34,7 +36,7 @@ async function fail(req, next, err, mode) {
   next(err);
 }
 
-router.post("/", limiters.faceCompare, async (req, res, next) => {
+router.post("/", limiters.faceCompare, bigBody, async (req, res, next) => {
   try {
     const result = await compareImages({ body: req.body, tenantSettings: req.tenant.settings, scopedDb: req.scopedDb });
     await record(req, pairMetadata(req.body, result));
@@ -44,7 +46,7 @@ router.post("/", limiters.faceCompare, async (req, res, next) => {
   }
 });
 
-router.post("/batch", limiters.faceCompareBatch, async (req, res, next) => {
+router.post("/batch", limiters.faceCompareBatch, bigBody, async (req, res, next) => {
   try {
     const result = await compareBatch({ body: req.body, tenantSettings: req.tenant.settings });
     await record(req, batchMetadata(req.body, result));

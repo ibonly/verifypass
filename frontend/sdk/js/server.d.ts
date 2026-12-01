@@ -17,7 +17,8 @@ export interface FaceCompareResult {
   score: number | null;
   /** NO_FACE_*, ROTATED_*, SMALL_FACE_* */
   warnings: string[];
-  reference: "url" | "session";
+  /** How the second image was given. */
+  reference: "url" | "base64" | "session";
   faces: { image1: FaceInfo; image2: FaceInfo };
   thresholds: { reject: number; pass: number };
   provider: string;
@@ -61,9 +62,18 @@ export interface ServerClientOptions {
   timeoutMs?: number;
 }
 
+/** Base64 text (a data URI prefix is allowed), or raw bytes the client encodes for you. JPEG, PNG or WebP. */
+export type Base64Image = string | Uint8Array;
+
+export type FaceCompareInput =
+  ({ image1Url: string } | { image1Base64: Base64Image }) &
+  ({ image2Url: string } | { image2Base64: Base64Image } | { sessionId: string });
+
 export interface ServerClient {
-  compareFaces(input: { image1Url: string; image2Url: string } | { image1Url: string; sessionId: string }): Promise<FaceCompareResult>;
-  compareFacesBatch(input: { imageUrl: string; candidateUrls: string[] }): Promise<FaceCompareBatchResult>;
+  /** Each image: exactly one of the URL or the base64 field. The second image can instead be `sessionId`. */
+  compareFaces(input: FaceCompareInput): Promise<FaceCompareResult>;
+  /** The probe is a URL or base64; candidates are URLs. */
+  compareFacesBatch(input: ({ imageUrl: string } | { imageBase64: Base64Image }) & { candidateUrls: string[] }): Promise<FaceCompareBatchResult>;
 }
 
 export function createServerClient(options: ServerClientOptions): ServerClient;

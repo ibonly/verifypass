@@ -335,6 +335,7 @@ router.get("/sessions/:sessionId/attempts", anyUser, requireTenant, tenantScope,
         });
       } else if (["session.submitted", "verification.decided", "review.recapture", "review.approved", "review.rejected", "review.proposed"].includes(l.action)) {
         attempts[attempts.length - 1].events.push({
+          id: String(l.id),
           action: l.action,
           at: l.createdAt ? new Date(l.createdAt).toISOString() : null,
           ...(l.metadata?.status ? { status: l.metadata.status } : {}),

@@ -18,11 +18,11 @@ app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS) || 1);
 app.use(require("./middleware/cors").cors);
 app.use(securityHeaders);
 app.use(limiters.global);
-// Capture routes mount their own 12mb body parser per-route, so skip the
-// global parser for them — the first body parser to run wins in Express,
-// and a global 1mb limit would silently cap capture uploads.
+// Capture and face-compare routes mount their own 12mb body parser per-route,
+// so skip the global parser for them — the first body parser to run wins in
+// Express, and a global 1mb limit would silently cap base64 images.
 app.use((req, res, next) => {
-  if (req.method === "POST" && /^\/v1\/verification-sessions\/[^/]+\//.test(req.path)) {
+  if (req.method === "POST" && /^\/v1\/(verification-sessions\/[^/]+\/|face-compare(\/batch)?\/?$)/.test(req.path)) {
     return next(); // let the per-route bigBody parser handle it
   }
   express.json({ limit: "1mb" })(req, res, next);

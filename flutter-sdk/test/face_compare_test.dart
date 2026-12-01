@@ -82,6 +82,29 @@ void main() {
           FaceCompareStatus.notMatched);
     });
 
+    test('base64 images go in the Base64 fields', () async {
+      final bodies = <Object?>[];
+      final client = clientFor(MockClient((request) async {
+        bodies.add(jsonDecode(request.body));
+        return http.Response(
+            request.url.path.endsWith('/batch')
+                ? '{"bestMatch":null,"probe":{"count":1},"results":[]}'
+                : '{"status":"matched","score":0.9,"reference":"base64"}',
+            200);
+      }));
+      final both = await client.compareFaces(secretKey: key, image1Base64: 'AAAA', image2Base64: 'BBBB');
+      expect(both.reference, 'base64');
+      await client.compareFaces(secretKey: key, image1Url: a, image2Base64: 'BBBB');
+      await client.compareFaces(secretKey: key, image1Base64: 'AAAA', sessionId: 'vps_1');
+      await client.compareFacesBatch(secretKey: key, imageBase64: 'AAAA', candidateUrls: [b]);
+      expect(bodies, [
+        {'image1Base64': 'AAAA', 'image2Base64': 'BBBB'},
+        {'image1Url': a, 'image2Base64': 'BBBB'},
+        {'image1Base64': 'AAAA', 'sessionId': 'vps_1'},
+        {'imageBase64': 'AAAA', 'candidateUrls': [b]},
+      ]);
+    });
+
     test('bad input throws before any request', () async {
       var calls = 0;
       final client = clientFor(MockClient((request) async {
@@ -95,6 +118,12 @@ void main() {
         () => client.compareFaces(secretKey: key, image1Url: a, image2Url: b, sessionId: 'vps_1'),
         () => client.compareFaces(secretKey: key, image1Url: a, image2Url: 'ftp://x'),
         () => client.compareFaces(secretKey: key, image1Url: a, sessionId: ''),
+        () => client.compareFaces(secretKey: key, image2Url: b),
+        () => client.compareFaces(secretKey: key, image1Url: a, image1Base64: 'AAAA', image2Url: b),
+        () => client.compareFaces(secretKey: key, image1Base64: 'AAAA', image2Url: b, image2Base64: 'AAAA'),
+        () => client.compareFaces(secretKey: key, image1Base64: '', image2Url: b),
+        () => client.compareFacesBatch(secretKey: key, imageUrl: a, imageBase64: 'AAAA', candidateUrls: [b]),
+        () => client.compareFacesBatch(secretKey: key, candidateUrls: [b]),
         () => client.compareFacesBatch(secretKey: key, imageUrl: a, candidateUrls: []),
         () => client.compareFacesBatch(secretKey: key, imageUrl: a, candidateUrls: List.filled(11, b)),
         () => client.compareFacesBatch(secretKey: key, imageUrl: a, candidateUrls: [b, 'nope']),

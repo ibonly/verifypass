@@ -13,6 +13,18 @@ function isUrl(value) {
   return typeof value === "string" && /^https:\/\//i.test(value);
 }
 
+/** One image of a request: exactly one of an https URL or base64 bytes. Returns the body field to send. */
+function imageSource(fn, urlName, url, base64Name, base64) {
+  if ((url === undefined) === (base64 === undefined)) throw new TypeError(`${fn}: send exactly one of ${urlName} or ${base64Name}`);
+  if (url !== undefined) {
+    if (!isUrl(url)) throw new TypeError(`${fn}: ${urlName} must be an https URL`);
+    return { [urlName]: url };
+  }
+  if (base64 instanceof Uint8Array) base64 = Buffer.from(base64).toString("base64"); // Buffer included
+  if (typeof base64 !== "string" || !base64) throw new TypeError(`${fn}: ${base64Name} must be a base64 string, Buffer or Uint8Array`);
+  return { [base64Name]: base64 };
+}
+
 /**
  * @param {object} opts
  * @param {string} opts.secretKey vp_sec_... (server environment only)
@@ -74,25 +86,28 @@ function createServerClient({ secretKey, baseUrl, fetchImpl, timeoutMs = 45000 }
 
   return {
     /**
-     * 1:1 face comparison. Send image2Url, or sessionId to compare against the
-     * stored selfie of an approved session. Each image must hold exactly one face.
+     * 1:1 face comparison. Each image is an https URL or base64 (string, Buffer
+     * or Uint8Array). The second image can also be sessionId: the stored selfie
+     * of an approved session. Each image must hold exactly one face.
      * No liveness check runs: "matched" is a similarity verdict, not a verification.
      */
-    compareFaces({ image1Url, image2Url, sessionId } = {}) {
-      if (!isUrl(image1Url)) throw new TypeError("compareFaces: image1Url must be an https URL");
-      if ((image2Url === undefined) === (sessionId === undefined)) throw new TypeError("compareFaces: send exactly one of image2Url or sessionId");
-      if (sessionId === undefined && !isUrl(image2Url)) throw new TypeError("compareFaces: image2Url must be an https URL");
+    compareFaces({ image1Url, image1Base64, image2Url, image2Base64, sessionId } = {}) {
+      const one = imageSource("compareFaces", "image1Url", image1Url, "image1Base64", image1Base64);
+      if ([image2Url, image2Base64, sessionId].filter(v => v !== undefined).length !== 1) {
+        throw new TypeError("compareFaces: send exactly one of image2Url, image2Base64 or sessionId");
+      }
       if (sessionId !== undefined && (typeof sessionId !== "string" || !sessionId)) throw new TypeError("compareFaces: sessionId must be a string");
-      return post("/v1/face-compare", sessionId === undefined ? { image1Url, image2Url } : { image1Url, sessionId });
+      const two = sessionId === undefined ? imageSource("compareFaces", "image2Url", image2Url, "image2Base64", image2Base64) : { sessionId };
+      return post("/v1/face-compare", { ...one, ...two });
     },
 
-    /** One image against up to 10 candidates. A bad candidate fails alone (status "error"). */
-    compareFacesBatch({ imageUrl, candidateUrls } = {}) {
-      if (!isUrl(imageUrl)) throw new TypeError("compareFacesBatch: imageUrl must be an https URL");
+    /** One image (URL or base64) against up to 10 candidate URLs. A bad candidate fails alone (status "error"). */
+    compareFacesBatch({ imageUrl, imageBase64, candidateUrls } = {}) {
+      const probe = imageSource("compareFacesBatch", "imageUrl", imageUrl, "imageBase64", imageBase64);
       if (!Array.isArray(candidateUrls) || candidateUrls.length < 1 || candidateUrls.length > MAX_CANDIDATES || !candidateUrls.every(isUrl)) {
         throw new TypeError(`compareFacesBatch: candidateUrls must be 1 to ${MAX_CANDIDATES} https URLs`);
       }
-      return post("/v1/face-compare/batch", { imageUrl, candidateUrls });
+      return post("/v1/face-compare/batch", { ...probe, candidateUrls });
     }
   };
 }

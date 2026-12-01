@@ -9,6 +9,7 @@ const {
   livenessCrop, poseCrop, convert68to5, affineFrom3, invertAffine, matchFeature,
   REFERENCE_5PTS, DETECT_CONFIG
 } = require("../src/worker/providers/onnxMath");
+const M = require("../src/worker/providers/onnxMath");
 
 test("boxIoU: identical → 1, disjoint → 0, half overlap → 1/3", () => {
   const a = { x1: 0, y1: 0, x2: 10, y2: 10 };
@@ -156,4 +157,34 @@ test("matchFeature: cosine — identical→1, opposite→-1, symmetric, ordered"
 test("REFERENCE_5PTS is the 112x112 ArcFace template", () => {
   assert.equal(REFERENCE_5PTS.length, 5);
   assert.ok(REFERENCE_5PTS.every((p) => p[0] > 0 && p[0] < 112 && p[1] > 0 && p[1] < 112));
+});
+
+test("second look: crop is 4:3 around the box and clamped to the image", () => {
+  const box = { x1: 200, y1: 100, x2: 300, y2: 200 };
+  assert.deepEqual(M.secondLookRect(box, 1000, 800), { left: 117, top: 50, width: 267, height: 200 });
+  // box in the corner: the crop stops at the image edge
+  assert.deepEqual(M.secondLookRect({ x1: 0, y1: 0, x2: 100, y2: 100 }, 120, 110), { left: 0, top: 0, width: 120, height: 110 });
+  assert.equal(M.secondLookRect({ x1: 0, y1: 0, x2: 4, y2: 4 }, 1000, 800), null);
+});
+
+test("second look: only a confident detection on the same spot confirms a box", () => {
+  const box = { x1: 200, y1: 100, x2: 300, y2: 200 };
+  const rect = { left: 117, top: 50, width: 267, height: 200 };
+  const onBox = { x1: 85, y1: 52, x2: 181, y2: 148 }; // crop coordinates of the same face
+  assert.equal(M.secondLookConfirms(box, rect, [{ ...onBox, score: 0.9999 }]), true);
+  assert.equal(M.secondLookConfirms(box, rect, [{ ...onBox, score: 0.976 }]), false, "hair or skin re-detects below the bar");
+  // a real face elsewhere in the crop must not vouch for this box
+  assert.equal(M.secondLookConfirms(box, rect, [{ x1: 190, y1: 60, x2: 260, y2: 130, score: 1 }]), false);
+  assert.equal(M.secondLookConfirms(box, rect, []), false);
+});
+
+test("distinctFaces: largest first; duplicates, weak and tiny boxes are not second faces", () => {
+  const face = (x1, y1, size, score) => ({ x1, y1, x2: x1 + size, y2: y1 + size, area: size * size, score });
+  const main = face(100, 100, 200, 1);
+  assert.equal(M.distinctFaces([face(110, 110, 180, 0.99), main]).length, 1, "overlap");
+  assert.equal(M.distinctFaces([main, face(400, 100, 150, 0.8)]).length, 1, "weak");
+  assert.equal(M.distinctFaces([main, face(400, 100, 60, 1)]).length, 1, "tiny");
+  const two = M.distinctFaces([face(400, 100, 150, 0.95), main]);
+  assert.equal(two.length, 2);
+  assert.equal(two[0], main);
 });

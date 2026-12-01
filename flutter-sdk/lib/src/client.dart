@@ -179,9 +179,33 @@ class VerifyPassClient {
     return body;
   }
 
-  /// Compares the face in [image1Url] with the face in [image2Url], or with
-  /// the stored selfie of the approved session [sessionId]. Send exactly one
-  /// of the two. Every image must be an `https` URL holding exactly one face.
+  /// One image of a request: exactly one of an https URL or base64 text.
+  static MapEntry<String, String> _imageSource(
+    String urlName,
+    String? url,
+    String base64Name,
+    String? base64,
+  ) {
+    if ((url == null) == (base64 == null)) {
+      throw ArgumentError('Send exactly one of $urlName or $base64Name');
+    }
+    if (url != null) {
+      if (!_isHttpsUrl(url)) {
+        throw ArgumentError.value(url, urlName, 'must be an https URL');
+      }
+      return MapEntry(urlName, url);
+    }
+    if (base64!.isEmpty) {
+      throw ArgumentError.value('', base64Name, 'must not be empty');
+    }
+    return MapEntry(base64Name, base64);
+  }
+
+  /// Compares two faces. Each image is an `https` URL ([image1Url],
+  /// [image2Url]) or base64 text of a JPEG, PNG or WebP ([image1Base64],
+  /// [image2Base64], e.g. `base64Encode(bytes)`): send exactly one per image.
+  /// The second image can instead be [sessionId], the stored selfie of an
+  /// approved session. Every image must hold exactly one face.
   ///
   /// No liveness check runs: `matched` is a similarity verdict, not an
   /// identity verification.
@@ -191,45 +215,46 @@ class VerifyPassClient {
   /// inside a mobile or web app can be extracted by anyone.
   Future<FaceCompareResult> compareFaces({
     required String secretKey,
-    required String image1Url,
+    String? image1Url,
+    String? image1Base64,
     String? image2Url,
+    String? image2Base64,
     String? sessionId,
     Duration timeout = const Duration(seconds: 45),
   }) async {
-    if (!_isHttpsUrl(image1Url)) {
-      throw ArgumentError.value(image1Url, 'image1Url', 'must be an https URL');
-    }
-    if ((image2Url == null) == (sessionId == null)) {
-      throw ArgumentError('Send exactly one of image2Url or sessionId');
-    }
-    if (image2Url != null && !_isHttpsUrl(image2Url)) {
-      throw ArgumentError.value(image2Url, 'image2Url', 'must be an https URL');
+    final one = _imageSource('image1Url', image1Url, 'image1Base64', image1Base64);
+    if ([image2Url, image2Base64, sessionId].where((v) => v != null).length != 1) {
+      throw ArgumentError(
+        'Send exactly one of image2Url, image2Base64 or sessionId',
+      );
     }
     if (sessionId != null && sessionId.isEmpty) {
       throw ArgumentError.value(sessionId, 'sessionId', 'must not be empty');
     }
+    final two = sessionId != null
+        ? MapEntry('sessionId', sessionId)
+        : _imageSource('image2Url', image2Url, 'image2Base64', image2Base64);
     final body = await _postFaceCompare('/v1/face-compare', secretKey, {
-      'image1Url': image1Url,
-      if (image2Url != null) 'image2Url': image2Url,
-      if (sessionId != null) 'sessionId': sessionId,
+      one.key: one.value,
+      two.key: two.value,
     }, timeout);
     return FaceCompareResult.fromJson(body);
   }
 
-  /// Compares the face in [imageUrl] with each of up to
-  /// [faceCompareMaxCandidates] candidates. A candidate that cannot be used
-  /// fails alone (`FaceCompareBatchItem.isError`); the others still return.
+  /// Compares the face in [imageUrl] or [imageBase64] (send exactly one) with
+  /// each of up to [faceCompareMaxCandidates] candidate URLs. A candidate that
+  /// cannot be used fails alone (`FaceCompareBatchItem.isError`); the others
+  /// still return.
   ///
   /// NOTE: needs your secret API key; see [compareFaces].
   Future<FaceCompareBatchResult> compareFacesBatch({
     required String secretKey,
-    required String imageUrl,
+    String? imageUrl,
+    String? imageBase64,
     required List<String> candidateUrls,
     Duration timeout = const Duration(seconds: 45),
   }) async {
-    if (!_isHttpsUrl(imageUrl)) {
-      throw ArgumentError.value(imageUrl, 'imageUrl', 'must be an https URL');
-    }
+    final probe = _imageSource('imageUrl', imageUrl, 'imageBase64', imageBase64);
     if (candidateUrls.isEmpty ||
         candidateUrls.length > faceCompareMaxCandidates ||
         !candidateUrls.every(_isHttpsUrl)) {
@@ -240,7 +265,7 @@ class VerifyPassClient {
       );
     }
     final body = await _postFaceCompare('/v1/face-compare/batch', secretKey, {
-      'imageUrl': imageUrl,
+      probe.key: probe.value,
       'candidateUrls': candidateUrls,
     }, timeout);
     return FaceCompareBatchResult.fromJson(body);

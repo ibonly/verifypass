@@ -387,7 +387,7 @@ class FaceCompareResult {
   /// `NO_FACE_*`, `ROTATED_*`, `SMALL_FACE_*`.
   final List<String> warnings;
 
-  /// `url` or `session`.
+  /// How the second image was given: `url`, `base64` or `session`.
   final String reference;
   final FaceInfo image1;
   final FaceInfo image2;
