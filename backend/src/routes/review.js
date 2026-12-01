@@ -241,6 +241,10 @@ router.post("/face-compares/:id/revalidate", reviewers, requireTenant, tenantSco
   async (req, res, next) => {
     // look the call up first: a batch re-run must spend the tighter batch limit
     try { req.faceCompareCall = await faceCompareCall(req); } catch (err) { return next(err); }
+    const request = req.faceCompareCall.metadata?.request;
+    if (request && !require("../services/faceCompareService").replayable(request)) {
+      return next(new AppError("VALIDATION_ERROR", "This call sent an image as base64, which is not stored, so it cannot be run again"));
+    }
     const { faceCompare, faceCompareBatch } = req.app.locals.limiters;
     (req.faceCompareCall.metadata?.mode === "batch" ? faceCompareBatch : faceCompare)(req, res, next);
   },

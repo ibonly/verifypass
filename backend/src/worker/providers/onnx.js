@@ -126,6 +126,20 @@ function createOnnxProvider({ modelsDir, matchThreshold = 0.6, livenessThreshold
     if (detectionCache.size > 32) detectionCache.delete(detectionCache.keys().next().value);
     return pending;
   }
+  async function secondLook(buf, box, imgW, imgH) {
+    const rect = M.secondLookRect(box, imgW, imgH);
+    if (!rect) return false;
+    const rgb = await regionRGB(buf, rect, 320, 240);
+    const out = await run(await session("detect"), packCHW(rgb, 320, 240, { sub: 127, div: 128, bgr: false }), [1, 3, 240, 320]);
+    const boxesT = firstData(out, (t) => t.dims[t.dims.length - 1] === 4);
+    const scoresT = firstData(out, (t) => t.dims[t.dims.length - 1] === 2);
+    if (!boxesT || !scoresT) return false;
+    const { faces = [] } = M.bestFaceBox({
+      loc: boxesT.data, scores: scoresT.data, imgWidth: rect.width, imgHeight: rect.height,
+      config: { ...M.DETECT_CONFIG, confidenceThreshold: M.SECOND_LOOK.minScore }
+    });
+    return M.secondLookConfirms(box, rect, faces);
+  }
   async function detectUncached(buf) {
     const { width, height } = await meta(buf);
     const rgb = await regionRGB(buf, null, 320, 240);
@@ -135,9 +149,22 @@ function createOnnxProvider({ modelsDir, matchThreshold = 0.6, livenessThreshold
     const boxesT = firstData(out, (t) => t.dims[t.dims.length - 1] === 4);
     const scoresT = firstData(out, (t) => t.dims[t.dims.length - 1] === 2);
     if (!boxesT || !scoresT) throw new ProviderError("detect: could not resolve boxes/scores outputs");
-    const { best, count } = M.bestFaceBox({
+    let { best, count, faces = [] } = M.bestFaceBox({
       loc: boxesT.data, scores: scoresT.data, imgWidth: width, imgHeight: height, config: M.DETECT_CONFIG
     });
+    // More than one box: keep only those a zoomed re-detection agrees with.
+    // Nothing confirmed leaves the first answer untouched (never lowers a count on no evidence).
+    if (faces.length > 1) {
+      const confirmed = [];
+      for (const f of [...faces].sort((p, q) => q.score - p.score).slice(0, M.SECOND_LOOK.maxCandidates)) {
+        if (await secondLook(buf, f, width, height)) confirmed.push(f);
+      }
+      if (confirmed.length) {
+        const distinct = M.distinctFaces(confirmed, M.DETECT_CONFIG);
+        best = distinct[0];
+        count = distinct.length;
+      }
+    }
     // keep the raw outputs so a challenge frame can fall back to a
     // lower-confidence candidate anchored to the previous frame's face box
     return { best, count, width, height, raw: { loc: boxesT.data, scores: scoresT.data } };

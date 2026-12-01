@@ -112,7 +112,7 @@ Retries of older approved deliveries are upgraded when the original verification
 
 ## Face compare (server side)
 
-Compare two face photos by URL from **your backend**. It needs your secret key, so it is not part of the browser widget, the React package or any browser bundle. Node 18+.
+Compare two face photos, each given as a URL or base64, from **your backend**. It needs your secret key, so it is not part of the browser widget, the React package or any browser bundle. Node 18+.
 
 ```js
 const { createServerClient } = require("@verifypass/sdk-js/server"); // or "@verifypass/sdk-core/server"
@@ -129,6 +129,10 @@ const result = await verifypass.compareFaces({
 });
 if (result.status === "matched") { /* same person */ }
 
+// Base64 (string, Buffer or Uint8Array) against base64 or a URL
+await verifypass.compareFaces({ image1Base64: fs.readFileSync("a.jpg"), image2Base64: fs.readFileSync("b.jpg") });
+await verifypass.compareFaces({ image1Base64: uploadedPhotoBase64, image2Url: "https://cdn.example.com/b.jpg" });
+
 // An image against the stored selfie of an approved session
 await verifypass.compareFaces({ image1Url: "https://cdn.example.com/a.jpg", sessionId: "vps_..." });
 
@@ -141,7 +145,8 @@ batch.bestMatch; // index into candidateUrls, or null
 ```
 
 - **Result:** `status` is `matched`, `review`, `not_matched` or `no_face`. Branch on `status`, not on `score`: the score scale depends on the engine, and `thresholds` in the result says where the bands are. Treat `review` as not matched unless a person checks it.
-- **Images:** public `https` URLs of upright JPEG, PNG or WebP photos, up to 8MB, each with exactly one face. Base64 is refused.
+- **Images:** upright JPEG, PNG or WebP photos, each with exactly one face. Send each as a public `https` URL (up to 8MB) or as base64 (`image1Base64`, `image2Base64`, batch probe `imageBase64`; a data URI prefix is allowed), never both for one image. Batch candidates are URLs only.
+- **Base64 limits:** the whole request must stay under 6MB, about 4MB of image data in total. Base64 images are not stored: the dashboard log keeps their size and SHA-256 only, so they cannot be viewed or revalidated there.
 - **No liveness:** a photo of a person matches that person. Use a verification session when you need to know the person is present.
 - **Errors:** a failed call rejects with a `VerifyPassApiError`. Bad arguments throw a `TypeError` before any request is sent.
 

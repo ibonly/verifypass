@@ -15,10 +15,11 @@ const { setDb } = require("../src/lib/db");
 const { createMockDb } = require("./helpers/mockDb");
 const { tenantScope } = require("../src/middleware/tenantScope");
 
-let image;
+let image, B64;
 test.before(async () => {
   const raw = Buffer.from(Array.from({ length: 64 * 64 * 3 }, (_, i) => (i * 97) % 256));
   image = await sharp(raw, { raw: { width: 64, height: 64, channels: 3 } }).jpeg({ quality: 100 }).toBuffer();
+  B64 = image.toString("base64");
 });
 
 const URL1 = "https://img.example/a.jpg", URL2 = "https://img.example/b.jpg";
@@ -88,6 +89,23 @@ test("a sideways image is rotated until a face is found, and still must hold one
   await assert.rejects(() => pair({ faces: [null, { faceCount: 2, box: { x1: 0, x2: 90 } }] }), (e) => e.code === "MULTIPLE_FACES_DETECTED");
 });
 
+test("a face the detector is unsure of is turned upright by detector confidence, never by match score", async () => {
+  const seen = (score, faceCount = 1) => ({ faceCount, box: { x1: 0, x2: 200, score } });
+  // image 1 sideways: 0.95 as sent, then 90° 0.97, 270° 0.9999, 180° 0.93; image 2 upright
+  const turned = await pair({ faces: [seen(0.95), seen(0.97), seen(0.9999), seen(0.93), seen(1)] });
+  assert.deepEqual(turned.faces, { image1: { count: 1, widthPx: 200, rotated: 270 }, image2: { count: 1, widthPx: 200, rotated: 0 } });
+  assert.deepEqual(turned.warnings, ["ROTATED_IMAGE1"]);
+  // a poor but upright photo: no turn is clearly upright, so it is left alone
+  const poor = await pair({ faces: [seen(0.95), seen(0.97), seen(0.6), null, seen(1)] });
+  assert.deepEqual([poor.faces.image1.rotated, poor.warnings], [0, []]);
+  // a sure face costs one detection per image
+  const provider = fakeProvider({ faces: [seen(0.9999), seen(1)] });
+  await compareImages({ body: { image1Url: URL1, image2Url: URL2 }, provider, fetchImage: fetchOk });
+  assert.equal(provider.calls.landmarks, 2);
+  // a turn that shows two faces is still refused
+  await assert.rejects(() => pair({ faces: [seen(0.9), seen(0.9999, 2), null, null] }), (e) => e.code === "MULTIPLE_FACES_DETECTED");
+});
+
 test("a non-match is final: images are never turned to look for a match", async () => {
   let compares = 0;
   // every later compare would "match": turned faces give meaningless embeddings that can score high
@@ -114,18 +132,51 @@ test("a provider failure is 503 PROVIDER_UNAVAILABLE", async () => {
   quiet.mock.restore();
 });
 
-test("request validation: URLs only, exactly one reference, nothing fetched on bad input", async () => {
+test("request validation: one source per image, exactly one reference, nothing fetched on bad input", async () => {
   const never = async () => { throw new Error("must not fetch"); };
   const bad = (body, pattern) => assert.rejects(
     () => compareImages({ body, provider: fakeProvider(), fetchImage: never }),
     (e) => e.code === "VALIDATION_ERROR" && e.http === 400 && pattern.test(e.message)
   );
   await bad(undefined, /^image1Url is required/);
-  await bad({ image1: "aGVsbG8=", image2: "aGVsbG8=" }, /base64 images are not accepted/);
-  await bad({ image1Url: URL1 }, /exactly one of image2Url or sessionId/);
-  await bad({ image1Url: URL1, image2Url: URL2, sessionId: "vps_x" }, /exactly one of image2Url or sessionId/);
+  await bad({ image1: "aGVsbG8=", image2: "aGVsbG8=" }, /^image1Url is required .*or send image1Base64/);
+  await bad({ image1Url: URL1 }, /exactly one of image2Url, image2Base64 or sessionId/);
+  await bad({ image1Url: URL1, image2Url: URL2, sessionId: "vps_x" }, /exactly one of image2Url, image2Base64 or sessionId/);
+  await bad({ image1Url: URL1, image2Url: URL2, image2Base64: B64 }, /exactly one of image2Url, image2Base64 or sessionId/);
+  await bad({ image1Url: URL1, image1Base64: B64, image2Url: URL2 }, /exactly one of image1Url or image1Base64/);
+  await bad({ image1Url: `data:image/jpeg;base64,${B64}`, image2Url: URL2 }, /^image1Url: a data URI is not a URL; send it as image1Base64/);
+  await bad({ image1Base64: 7, image2Url: URL2 }, /^image1Base64: is required/);
+  await bad({ image1Base64: B64, image2Base64: "!!!!" }, /^image2Base64: /);
+  await bad({ image1Base64: Buffer.alloc(4096, 7).toString("base64"), image2Url: URL2 }, /^image1Base64: unsupported image format/);
   await bad({ image1Url: URL1, image2Url: 7 }, /^image2Url is required/);
   await bad({ image1Url: [URL1], image2Url: URL2 }, /^image1Url is required/);
+});
+
+test("base64 images: against base64, a URL or a data URI; a base64 image is never fetched", async () => {
+  let fetched = 0;
+  const run = (body) => compareImages({ body, provider: fakeProvider(), fetchImage: async () => { fetched++; return image; } });
+  const both = await run({ image1Base64: B64, image2Base64: `data:image/jpeg;base64,${B64}` });
+  assert.deepEqual([both.status, both.reference, fetched], ["matched", "base64", 0]);
+  const mixed = await run({ image1Base64: B64, image2Url: URL2 });
+  assert.deepEqual([mixed.status, mixed.reference, fetched], ["matched", "url", 1]);
+  assert.equal((await run({ image1Url: URL1, image2Base64: B64 })).reference, "base64");
+  // the single-face error names the base64 field
+  await assert.rejects(
+    () => compareImages({ body: { image1Url: URL1, image2Base64: B64 }, provider: fakeProvider({ faces: [one(), { faceCount: 2, box: { x1: 0, x2: 9 } }] }), fetchImage: fetchOk }),
+    (e) => e.code === "MULTIPLE_FACES_DETECTED" && e.details.field === "image2Base64"
+  );
+  // batch: the probe may be base64, candidates stay URLs
+  const batch = await compareBatch({ body: { imageBase64: B64, candidateUrls: [URL2] }, provider: fakeProvider(), fetchImage: fetchOk });
+  assert.equal(batch.bestMatch, 0);
+  await assert.rejects(() => compareBatch({ body: { imageUrl: URL1, imageBase64: B64, candidateUrls: [URL2] }, provider: fakeProvider(), fetchImage: fetchOk }), /exactly one of imageUrl or imageBase64/);
+
+  // audit metadata keeps size and hash, never the bytes
+  const { pairMetadata, failureMetadata, replayable } = require("../src/services/faceCompareService");
+  const meta = pairMetadata({ image1Base64: B64, image2Url: URL2 }, mixed);
+  assert.deepEqual(meta.request.image1Base64, { source: "base64", bytes: image.length, sha256: require("crypto").createHash("sha256").update(image).digest("hex") });
+  assert.deepEqual([meta.images[0].label, meta.images[0].url, meta.images[0].source, meta.images[1].label], ["image1Base64", null, "base64", "image2Url"]);
+  assert.ok(!JSON.stringify([meta, failureMetadata({ image1Base64: B64, image2Base64: B64 }, new Error("x"), "pair")]).includes(B64.slice(0, 64)));
+  assert.deepEqual([replayable(meta.request), replayable({ image1Url: URL1, image2Url: URL2 }), replayable(undefined)], [false, true, false]);
 });
 
 test("a URL that does not return an image is a 400 naming the field", async () => {
@@ -329,7 +380,7 @@ test("fetchImage: size cap holds with and without content-length, and a stalled 
 const request = require("supertest");
 const { issueKey } = require("../src/services/apiKeyService");
 
-test("routes: secret key only, base64 refused, URL guards reached", async (t) => {
+test("routes: secret key only, big base64 bodies accepted, URL guards reached", async (t) => {
   const db = createMockDb();
   setDb(db);
   t.after(() => setDb(null));
@@ -351,7 +402,7 @@ test("routes: secret key only, base64 refused, URL guards reached", async (t) =>
   }
   const b64 = await post("/v1/face-compare", secret.key).send({ image1: "aGVsbG8=", image2: "aGVsbG8=" });
   assert.equal(b64.status, 400);
-  assert.match(b64.body.error.message, /base64 images are not accepted/);
+  assert.match(b64.body.error.message, /^image1Url is required/);
   const ssrf = await post("/v1/face-compare", secret.key).send({ image1Url: "https://169.254.169.254/latest/meta-data/", image2Url: URL2 });
   assert.equal(ssrf.status, 400);
   assert.equal(ssrf.body.error.message, "image1Url: must be a public host");
@@ -412,6 +463,22 @@ test("routes: secret key only, base64 refused, URL guards reached", async (t) =>
   assert.equal(after.comparisons, 2, "revalidations are not metered");
   assert.deepEqual(log.body.config.thresholds, { reject: 0.28, pass: 0.42 });
   assert.equal(log.body.config.maxCandidates, 10);
+
+  // base64 over HTTP: a 3MB body passes the parser (the global one stops at 1MB) and reaches image validation
+  const junk = Buffer.alloc(3 * 1024 * 1024, 7).toString("base64");
+  const big = await post("/v1/face-compare", secret.key).send({ image1Base64: junk, image2Url: URL2 });
+  assert.deepEqual([big.status, big.body.error.message], [400, "image1Base64: unsupported image format (jpeg/png/webp only)"]);
+  const huge = await post("/v1/face-compare", secret.key).send({ image1Base64: "A".repeat(13 * 1024 * 1024), image2Url: URL2 });
+  assert.deepEqual([huge.status, huge.body.error.message], [400, "Request payload too large"]);
+  const rows = await db.auditLog.findMany({});
+  const sentB64 = rows.filter(a => a.metadata?.request?.image1Base64);
+  assert.equal(sentB64.length, 1);
+  assert.deepEqual([sentB64[0].metadata.request.image1Base64.bytes, sentB64[0].metadata.field], [3 * 1024 * 1024, null]);
+  assert.ok(!JSON.stringify(rows).includes(junk.slice(0, 64)), "no image data in the audit log");
+  // nothing was kept, so there is nothing to run again; refused before a rerun row is written
+  const again = await act(admin, String(sentB64[0].id), "revalidate");
+  assert.deepEqual([again.status, /sent an image as base64/.test(again.body.error.message)], [400, true]);
+  assert.equal((await db.auditLog.findMany({})).filter(a => a.action === "face_compare.revalidated").length, rows.filter(a => a.action === "face_compare.revalidated").length);
 });
 
 test("usageSummary counts face compares, including months with no sessions", async (t) => {

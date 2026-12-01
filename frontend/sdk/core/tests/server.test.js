@@ -47,6 +47,18 @@ test("compareFacesBatch: probe and candidates go to /v1/face-compare/batch", asy
   assert.deepEqual(calls[0].body, { imageUrl: A, candidateUrls: [B, A] });
 });
 
+test("base64 images: sent in the Base64 fields; bytes are encoded for the caller", async () => {
+  const { calls, client } = fake(200, { status: "matched" });
+  await client.compareFaces({ image1Base64: "AAAA", image2Base64: Buffer.from("hello") });
+  assert.deepEqual(calls[0].body, { image1Base64: "AAAA", image2Base64: "aGVsbG8=" });
+  await client.compareFaces({ image1Url: A, image2Base64: new Uint8Array([104, 105]) });
+  assert.deepEqual(calls[1].body, { image1Url: A, image2Base64: "aGk=" });
+  await client.compareFaces({ image1Base64: "AAAA", sessionId: "vps_1" });
+  assert.deepEqual(calls[2].body, { image1Base64: "AAAA", sessionId: "vps_1" });
+  await client.compareFacesBatch({ imageBase64: "AAAA", candidateUrls: [B] });
+  assert.deepEqual(calls[3].body, { imageBase64: "AAAA", candidateUrls: [B] });
+});
+
 test("bad input fails before any request is sent", () => {
   const { calls, client } = fake(200, {});
   const bad = [
@@ -57,6 +69,12 @@ test("bad input fails before any request is sent", () => {
     () => client.compareFaces({ image1Url: A, image2Url: B, sessionId: "vps_1" }),
     () => client.compareFaces({ image1Url: A, image2Url: 5 }),
     () => client.compareFaces({ image1Url: A, sessionId: "" }),
+    () => client.compareFaces({ image1Url: A, image1Base64: "AAAA", image2Url: B }),
+    () => client.compareFaces({ image1Base64: "AAAA", image2Url: B, image2Base64: "AAAA" }),
+    () => client.compareFaces({ image1Base64: "", image2Url: B }),
+    () => client.compareFaces({ image1Base64: 5, image2Url: B }),
+    () => client.compareFacesBatch({ imageUrl: A, imageBase64: "AAAA", candidateUrls: [B] }),
+    () => client.compareFacesBatch({ candidateUrls: [B] }),
     () => client.compareFacesBatch({ imageUrl: A }),
     () => client.compareFacesBatch({ imageUrl: A, candidateUrls: [] }),
     () => client.compareFacesBatch({ imageUrl: A, candidateUrls: Array(MAX_CANDIDATES + 1).fill(B) }),
