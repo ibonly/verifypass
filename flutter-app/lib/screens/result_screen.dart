@@ -345,7 +345,7 @@ class _ResultScreenState extends State<ResultScreen> {
                       const SizedBox(height: 16),
 
                       // Auto-Approval Rule Success Banner
-                      if (meetsSixtyPercent) ...[
+                      if (meetsSixtyPercent && livenessScore != null && selfieScore != null) ...[
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(

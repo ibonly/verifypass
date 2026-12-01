@@ -127,7 +127,6 @@ router.get("/sessions/:sessionId", anyUser, requireTenant, tenantScope, async (r
       resultAttemptId: r?.attemptId || null,
       resultAt: r?.createdAt ? new Date(r.createdAt).toISOString() : null,
       historicalResult: !!req.query.resultId,
-      legacyResult: !!r && !r.attemptId,
       overdue: isSessionOverdue(session),
       riskLevel: req.query.resultId ? decision.riskLevel || null : session.riskLevel || null,
       isLive: session.isLive,
@@ -196,7 +195,7 @@ router.get("/sessions/:sessionId/results", anyUser, requireTenant, tenantScope, 
     if (!session) throw new AppError("SESSION_NOT_FOUND");
     const results = await getDb().verificationResult.findMany({ where: { sessionId: session.id }, orderBy: { createdAt: "desc" } });
     res.json({ success: true, currentAttemptId: session.attemptId || null, results: results.map(result => ({
-      resultId: result.id, attemptId: result.attemptId || null, legacy: !result.attemptId,
+      resultId: result.id, attemptId: result.attemptId || null,
       createdAt: new Date(result.createdAt).toISOString(),
       decision: result.rawResult?.decision || null,
       release: result.rawResult?.release || null
@@ -232,10 +231,10 @@ router.get("/sessions/:sessionId/evidence", anyUser, requireTenant, tenantScope,
     const result = req.query.resultId ? await selectedResult(session, req.query.resultId) : null;
     const attemptId = result ? result.attemptId : session.attemptId;
     const exactIds = result?.rawResult?.consumedEvidenceIds;
-    const attribution = Array.isArray(exactIds) ? "consumed" : attemptId ? "attempt" : "legacy-unbound";
-    const files = await getDb().evidenceFile.findMany({
-      where: { sessionId: session.id, ...(Array.isArray(exactIds) ? { id: { in: exactIds } }
-        : attemptId ? { attemptId } : { OR: [{ attemptId: null }, { attemptId: { isSet: false } }] }) },
+    const attribution = Array.isArray(exactIds) ? "consumed" : "attempt";
+    // every evidence row belongs to an attempt; a result with no attempt has no evidence to show
+    const files = !Array.isArray(exactIds) && !attemptId ? [] : await getDb().evidenceFile.findMany({
+      where: { sessionId: session.id, ...(Array.isArray(exactIds) ? { id: { in: exactIds } } : { attemptId }) },
       select: { id: true, fileType: true, label: true, createdAt: true, cloudinaryUrl: true, attemptId: true, captureMode: true },
       orderBy: { createdAt: "asc" }
     });

@@ -121,7 +121,7 @@ async function main() {
 ──────────────────────────────────────────────────────────────
  VerifyPass STACK  (MongoDB · ${provider} provider)
 ──────────────────────────────────────────────────────────────
- API             http://localhost:${PORT}          (/health)
+ API             http://localhost:${PORT}          (/v1/health)
  Database        ${process.env.DATABASE_URL}
  ${engineLine}
  Tenant          ${creds.tenantUid}  (${creds.companyName})

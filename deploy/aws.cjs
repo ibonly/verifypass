@@ -293,7 +293,7 @@ async function main() {
         });
       }
       const testUrl = origin(outputs.ApiUrl, "ApiUrl");
-      const response = await step("Smoke check public API health", () => fetch(testUrl + "/health", { redirect: "error", signal: AbortSignal.timeout(20000) }));
+      const response = await step("Smoke check public API health", () => fetch(testUrl + "/v1/health", { redirect: "error", signal: AbortSignal.timeout(20000) }));
       const health = await response.json();
       if (!response.ok || health.release?.commit !== config.commit) throw new Error("Public API is not serving the expected release");
       const activeCors = config.cors.filter(c => !c.endsWith(".invalid"));

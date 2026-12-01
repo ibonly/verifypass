@@ -110,6 +110,55 @@ Retries of older approved deliveries are upgraded when the original verification
 
 **Using a bundler?** Import `@verifypass/sdk-js/element` instead of loading the script. These packages are currently installed from this repository or a vendored copy; they are not published to npm. See the [standalone Vue sample](../../vue-sample/README.md) for a complete external install and server integration. For React, see [React integration](#integration-options) below.
 
+## Face compare (server side)
+
+Compare two face photos by URL from **your backend**. It needs your secret key, so it is not part of the browser widget, the React package or any browser bundle. Node 18+.
+
+```js
+const { createServerClient } = require("@verifypass/sdk-js/server"); // or "@verifypass/sdk-core/server"
+
+const verifypass = createServerClient({
+  secretKey: process.env.VERIFYPASS_SECRET_KEY, // vp_sec_...; server only
+  baseUrl: process.env.VERIFYPASS_API_BASE      // https://api.example.com
+});
+
+// Two images
+const result = await verifypass.compareFaces({
+  image1Url: "https://cdn.example.com/a.jpg",
+  image2Url: "https://cdn.example.com/b.jpg"
+});
+if (result.status === "matched") { /* same person */ }
+
+// An image against the stored selfie of an approved session
+await verifypass.compareFaces({ image1Url: "https://cdn.example.com/a.jpg", sessionId: "vps_..." });
+
+// One image against up to 10 candidates
+const batch = await verifypass.compareFacesBatch({
+  imageUrl: "https://cdn.example.com/a.jpg",
+  candidateUrls: ["https://cdn.example.com/b.jpg", "https://cdn.example.com/c.jpg"]
+});
+batch.bestMatch; // index into candidateUrls, or null
+```
+
+- **Result:** `status` is `matched`, `review`, `not_matched` or `no_face`. Branch on `status`, not on `score`: the score scale depends on the engine, and `thresholds` in the result says where the bands are. Treat `review` as not matched unless a person checks it.
+- **Images:** public `https` URLs of upright JPEG, PNG or WebP photos, up to 8MB, each with exactly one face. Base64 is refused.
+- **No liveness:** a photo of a person matches that person. Use a verification session when you need to know the person is present.
+- **Errors:** a failed call rejects with a `VerifyPassApiError`. Bad arguments throw a `TypeError` before any request is sent.
+
+  | `code` | `http` | Meaning |
+  | --- | --- | --- |
+  | `VALIDATION_ERROR` | 400 | Bad URL, image host error, not an image, too large |
+  | `INVALID_API_KEY` | 401 | Wrong or revoked secret key |
+  | `SESSION_NOT_FOUND`, `NOT_FOUND` | 404 | `sessionId` is not yours, or has no stored selfie |
+  | `MULTIPLE_FACES_DETECTED` | 422 | `err.field` names the image, `err.faceCount` the count |
+  | `RATE_LIMITED` | 429 | Wait `err.retryAfterSeconds` (20 calls/min, 5 batch calls/min per tenant) |
+  | `PROVIDER_UNAVAILABLE` | 503 | Face engine down; retry later |
+  | `REQUEST_TIMEOUT`, `NETWORK_ERROR`, `INVALID_RESPONSE` | | No usable answer from the API |
+
+- **Retries:** the client never retries. A call that timed out may already have run and been metered; retry `RATE_LIMITED` and `PROVIDER_UNAVAILABLE` yourself.
+- **In a batch**, a bad candidate does not fail the call: its item has `status: "error"` and an `error` object.
+- Types ship in `server.d.ts` (`FaceCompareResult`, `FaceCompareBatchResult`, `FaceCompareApiError`).
+
 ## Optional public application configuration
 
 For custom API routing or model hosting, put public settings in the consuming Vite application's `.env`, for example `frontend/verify-page/.env` or `sample-app/.env`. The quick start above does not require them. Use `frontend/.env.example` as the template; the shared frontend directory is not the Vite environment root. Restart development or rebuild production after changing these values.

@@ -3,6 +3,7 @@
 //   dist/verifypass-liveness.js  IIFE  registers <verifypass-liveness> (React bundled)
 //   dist/index.mjs               ESM   init + headless controller / detector / capture loop
 //   dist/element.mjs             ESM   registers <verifypass-liveness>
+//   dist/server.cjs              CJS   Node only: secret-key client (face compare)
 // `node build.mjs --check` fails when the committed dist is stale.
 import { build } from "esbuild";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -54,6 +55,9 @@ const targets = [
   { entryPoints: [path.join(root, "src", "element.jsx")], outfile: path.join(root, "dist", "element.mjs"), format: "esm" }
 ];
 
+// Server-side client (secret key): a Node bundle, kept out of every browser target above.
+targets.push({ entryPoints: [path.join(root, "..", "core", "src", "server.js")], outfile: path.join(root, "dist", "server.cjs"), format: "cjs", platform: "node", target: "node18" });
+
 let stale = false;
 for (const target of targets) {
   const result = await build({ ...common, ...target });
@@ -73,6 +77,13 @@ if (check) {
 } else {
   await mkdir(path.dirname(typesFile), { recursive: true });
   await writeFile(typesFile, coreTypes);
+}
+const serverTypes = await readFile(path.join(root, "..", "core", "server.d.ts"), "utf8");
+const serverTypesFile = path.join(root, "server.d.ts");
+if (check) {
+  if ((await readFile(serverTypesFile, "utf8").catch(() => "")) !== serverTypes) { stale = true; console.error("server.d.ts is stale"); }
+} else {
+  await writeFile(serverTypesFile, serverTypes);
 }
 if (stale) {
   console.error("@verifypass/sdk-js dist is stale: run `npm run build --prefix frontend/sdk/js` and commit dist/");

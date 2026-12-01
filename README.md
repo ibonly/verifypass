@@ -65,7 +65,7 @@ version. Before a deploy:
 2. `cd backend && npm run release:check` — verifies the generated schema, that
    MongoDB is a replica set (transactions), the outbox table, model digests
    against `scripts/model-manifest.json`, and prints the release identity
-   (commit, source digest, policy version, model set) that `/health`,
+   (commit, source digest, policy version, model set) that `/v1/health`,
   `/status` and `/result` also report. It exits nonzero when any effective
   tenant policy lacks a matching release-validation receipt.
 3. `node backend/scripts/smoke-liveness-local.js` against a LOCAL replica-set
@@ -97,9 +97,9 @@ records an audit event transactionally, and preserves previous results/evidence.
 Dashboard lists and counts report overdue sessions as expired before cleanup.
 
 The dashboard detail panel has a result/attempt selector. New results retain
-their decision and consumed evidence IDs. Historical results without those IDs
-show attempt-level evidence; legacy rows without attempt IDs remain explicitly
-unbound. Historical null-score face matches display as review, not matched.
+their decision and consumed evidence IDs. Results without those IDs show
+attempt-level evidence; a result with no attempt shows no evidence. Null-score
+face matches display as review, not matched.
 
 After deploying these changes, restart the API and worker together: the policy
 version is now `2026-09-07.1-release-validation`. Drain old-policy jobs using
@@ -115,6 +115,55 @@ The dashboard Webhooks page includes **Send test webhook** to verify a saved end
 An approved verification with a passed liveness check sends `verification.approved`; a rejected verification with a failed liveness check sends `verification.failed` (with payload `status: "rejected"`, the session decision). Each event is tied to that attempt's stored result. ID-only sessions and missing or reviewable liveness results do not send automatic verification webhooks. The explicit `webhook.test` button remains available for endpoint diagnostics.
 Approved events include `userSessionId` from the session's `customerReference` and a 15-minute signed `selfieUrl`; see the [SDK webhook payload guide](frontend/sdk/README.md#approved-webhook-payload). The selfie is no longer inlined in approved webhook bodies.
 Runtime logs emit JSON entries with `component: "webhook"`. Search by `eventUid` (the dashboard's `evt_...` ID) or `deliveryId` to follow `event_queued`, `delivery_ready`, `attempt_started`, `request_sent`, `response_received`, `retry_scheduled`, and the final `delivered`, `skipped`, `blocked`, or `exhausted` stage. Request logs include the field names, byte count, and SHA-256 digest of the exact signed body; response logs include the HTTP status and duration. Endpoint query strings, signing secrets, selfie URL tokens, image data, and the caller reference value are not logged.
+
+## Standalone face compare
+
+Secret-key endpoints that compare faces outside any session. Images are passed as **https URLs only**; base64 bodies are refused. Every image must contain **exactly one face**.
+
+```bash
+# 1:1, two image URLs
+curl -X POST "$API/v1/face-compare" -H "Authorization: Bearer $SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"image1Url":"https://cdn.example/a.jpg","image2Url":"https://cdn.example/b.jpg"}'
+# → {"status":"matched","score":0.69,"warnings":[],"reference":"url",
+#    "faces":{"image1":{"count":1,"widthPx":317,"rotated":0},"image2":{"count":1,"widthPx":428,"rotated":0}},
+#    "thresholds":{"reject":0.28,"pass":0.42},"provider":"onnx","modelVersion":"..."}
+
+# 1:1 against the stored selfie of an approved session (re-authentication)
+#   -d '{"image1Url":"https://cdn.example/a.jpg","sessionId":"vps_..."}'
+
+# One probe against up to 10 candidates
+curl -X POST "$API/v1/face-compare/batch" -H "Authorization: Bearer $SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"imageUrl":"https://cdn.example/probe.jpg","candidateUrls":["https://cdn.example/1.jpg","https://cdn.example/2.jpg"]}'
+# → {"bestMatch":1,"probe":{...},"results":[{"index":0,"status":"not_matched","score":-0.03,...},
+#    {"index":1,"status":"matched","score":0.69,...}],"thresholds":{...},"provider":"onnx","modelVersion":"..."}
+```
+
+- **Status:** `matched`, `review`, `not_matched`, or `no_face` (`score` is `null`). Bands use the tenant's face-match thresholds on the active provider's score scale.
+- **Single face:** an image with more than one face returns `422 MULTIPLE_FACES_DETECTED` with `details.field` and `details.faceCount`. In a batch, a multi-face candidate is a per-item error and a multi-face probe fails the request.
+- **Warnings:** `NO_FACE_*`, `ROTATED_*`, `SMALL_FACE_*` (face under 48px wide), suffixed `IMAGE1|IMAGE2` or `PROBE|CANDIDATE`. With a small-face warning, a score below `pass` returns `review`, never `not_matched`.
+- **Orientation:** EXIF orientation is honoured. A photo is turned 90/180/270° only when no face is found upright. A non-match is never retried with turned images: a sideways photo without EXIF can therefore return `not_matched` for the same person, so send upright images.
+- **Image URLs:** https on port 443, public IPv4 hosts only, no credentials, no redirects, 8MB and 8 seconds per image. The address is checked when the connection is made. JPEG, PNG or WebP; HEIC and GIF are rejected. Images above 16MP are downscaled; above 24MP they are rejected.
+- **Session reference:** only an `approved` session of the calling tenant; `404` when the selfie was never captured or was removed by retention.
+- **Batch:** `bestMatch` is the index of the highest-scoring candidate, or `null` unless that candidate is `matched`. A failed candidate has `status: "error"` and an `error` object; the others still return. Candidates not reached within 20 seconds are returned as errors.
+- **Errors:** `400 VALIDATION_ERROR` (message names the field), `422 MULTIPLE_FACES_DETECTED`, `503 PROVIDER_UNAVAILABLE` (retry later), `429 RATE_LIMITED`.
+- **Rate limits per tenant:** 20 per minute for 1:1, 5 per minute for batch.
+- **Not a verification:** no liveness check runs, so a photo of the person matches. No image is stored.
+- **Metering:** each completed call writes a `face_compare.performed` audit entry (score, warnings, image hosts and the URLs as sent; never image data). `GET /v1/reports/usage` reports them per month as `faceCompares`. Audit writes are best-effort, so the count can run low.
+
+### SDKs
+
+Server-side helpers wrap these endpoints: `createServerClient` from `@verifypass/sdk-js/server` (Node, see `frontend/sdk/README.md`) and `VerifyPassClient.compareFaces` / `compareFacesBatch` in the Flutter SDK (see `flutter-sdk/README.md`). They need the secret key, so they are not in any browser bundle or the React package.
+
+### Dashboard
+
+The dashboard has a **Face Compare** page (all roles except `developer`): integration reference with your effective thresholds, a summary, and a call log with CSV export. The log is served by `GET /v1/reports/face-compares?days=30&format=csv` (newest 500 calls). Failed calls (400, 404, 422, 503) are logged as `face_compare.failed` and are not metered; 401 and 429 are rejected before logging. The audit row keeps the image URLs as sent (up to 2048 characters each) so reviewers can open the images; the images themselves are not stored. `face-compares.csv` lists hosts only, but the `audit-log` export includes the URLs. Audit rows are immutable, so do not send URLs whose access tokens must stay secret.
+
+Reviewers (`tenant_admin`, `compliance_reviewer`) can act on a call from its detail row:
+
+- `POST /v1/manual-review/face-compares/:id/decision` `{"decision":"approved"|"rejected","note":"..."}` records a decision. Audit rows are immutable, so each decision is a new `face_compare.reviewed` row; the latest one is shown. It does not change the API response already returned, and no webhook is sent.
+- `POST /v1/manual-review/face-compares/:id/revalidate` fetches the stored URLs again and re-runs the comparison with current thresholds. It is logged as `face_compare.revalidated`, is not metered, and shares the API rate limits (20/min, or 5/min for a batch call).
 
 ## SDK / API contract notes (policy v2)
 

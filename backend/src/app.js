@@ -34,6 +34,7 @@ app.use(require("./routes/health"));
 // fall through to the secret-key sessions router below
 app.use("/v1/verification-sessions", require("./routes/captures"));
 app.use("/v1/verification-sessions", require("./routes/sessions"));
+app.use("/v1/face-compare", require("./routes/faceCompare"));
 app.use("/v1/api-keys", require("./routes/keys"));
 app.use("/v1/auth/login", limiters.login);
 app.use("/v1/auth/register", limiters.signup);

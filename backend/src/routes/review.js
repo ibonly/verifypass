@@ -208,4 +208,64 @@ router.post("/:sessionId/decision", reviewers, requireTenant, tenantScope, async
   }
 });
 
+// ---- Standalone face compare review ----
+// Audit rows are immutable: a decision or a revalidation is a new row pointing at the call.
+
+async function faceCompareCall(req) {
+  const { FACE_COMPARE_CALLS } = require("../services/reportService");
+  if (!/^[a-f0-9]{24}$/i.test(req.params.id)) throw new AppError("VALIDATION_ERROR", "Invalid call ID");
+  const [call] = await req.scopedDb.auditLogs.list({ id: req.params.id, action: { in: FACE_COMPARE_CALLS } }, { take: 1 });
+  if (!call) throw new AppError("NOT_FOUND", "Face compare call not found");
+  return call;
+}
+
+// POST /v1/manual-review/face-compares/:id/decision {decision: approved|rejected, note}
+router.post("/face-compares/:id/decision", reviewers, requireTenant, tenantScope, async (req, res, next) => {
+  try {
+    const call = await faceCompareCall(req);
+    const { decision, note } = req.body || {};
+    if (!["approved", "rejected"].includes(decision)) throw new AppError("VALIDATION_ERROR", "decision must be approved or rejected");
+    if (typeof note !== "string" || !note.trim() || note.length > 1000) throw new AppError("VALIDATION_ERROR", "note is required (max 1000 characters)");
+    await audit({
+      tenantId: req.tenant.id, actorType: "tenant_user", actorId: `user:${req.user.id}`,
+      action: "face_compare.reviewed", req,
+      metadata: { callId: String(call.id), decision, note: note.trim(), reviewer: req.user.email, engineOutcome: call.metadata?.status || call.metadata?.code || null }
+    });
+    res.json({ success: true, callId: String(call.id), decision });
+  } catch (err) { next(err); }
+});
+
+// POST /v1/manual-review/face-compares/:id/revalidate — re-run the stored request.
+// Not metered. Runs inference in the API process, so it shares the API rate limits (single or batch).
+router.post("/face-compares/:id/revalidate", reviewers, requireTenant, tenantScope,
+  async (req, res, next) => {
+    // look the call up first: a batch re-run must spend the tighter batch limit
+    try { req.faceCompareCall = await faceCompareCall(req); } catch (err) { return next(err); }
+    const { faceCompare, faceCompareBatch } = req.app.locals.limiters;
+    (req.faceCompareCall.metadata?.mode === "batch" ? faceCompareBatch : faceCompare)(req, res, next);
+  },
+  async (req, res, next) => {
+    const fc = require("../services/faceCompareService");
+    const call = req.faceCompareCall;
+    const body = call.metadata?.request;
+    const batch = call.metadata?.mode === "batch";
+    const record = (metadata) => audit({
+      tenantId: req.tenant.id, actorType: "tenant_user", actorId: `user:${req.user.id}`,
+      action: "face_compare.revalidated", req,
+      metadata: { ...metadata, revalidationOf: String(call.id), reviewer: req.user.email }
+    });
+    try {
+      if (!body) throw new AppError("VALIDATION_ERROR", "This call has no stored image URLs to re-run");
+      const result = batch
+        ? await fc.compareBatch({ body, tenantSettings: req.tenant.settings })
+        : await fc.compareImages({ body, tenantSettings: req.tenant.settings, scopedDb: req.scopedDb });
+      await record(batch ? fc.batchMetadata(body, result) : fc.pairMetadata(body, result));
+      res.json({ success: true, result });
+    } catch (err) {
+      // a revalidation that fails (expired link, host down) is still a result worth keeping
+      if (body) await record({ ...fc.failureMetadata(body, err, call.metadata.mode), status: "error" });
+      next(err);
+    }
+  });
+
 module.exports = router;

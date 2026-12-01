@@ -18,6 +18,7 @@ This SDK allows fintech and enterprise mobile applications to embed VerifyPass v
    - [Option A: One-Line Modal Flow (Recommended)](#option-a-one-line-modal-flow-recommended)
    - [Option B: Embedded Widget (`VerifyPassView`)](#option-b-embedded-widget-verifypassview)
    - [Option C: REST API Client (`VerifyPassClient`)](#option-c-rest-api-client-verifypassclient)
+   - [Option D: Face Compare (secret key, backend only)](#option-d-face-compare-secret-key-backend-only)
 5. [Handling Outcomes & Reason Codes](#handling-outcomes--reason-codes)
 6. [Complete Host App Integration Example](#complete-host-app-integration-example)
 
@@ -86,6 +87,11 @@ dependencies:
 Then fetch packages:
 ```bash
 flutter pub get
+```
+
+Requires Flutter 3.44+ (Dart 3.13.1+). Verified with Flutter 3.50.1 / Dart 3.14.0:
+```bash
+flutter analyze && flutter test
 ```
 
 ---
@@ -259,6 +265,45 @@ final finalStatus = await client.waitForResult(
 
 ---
 
+### Option D: Face Compare (secret key, backend only)
+
+Compare two face photos by URL. This call needs your **secret** API key, so run it on a trusted backend (for example a Dart server), never inside the app you ship: a key bundled in a mobile or web app can be extracted.
+
+```dart
+final client = VerifyPassClient(apiBaseUrl: 'https://api.example.com');
+
+// Two images
+final result = await client.compareFaces(
+  secretKey: secretKey, // vp_sec_...
+  image1Url: 'https://cdn.example.com/a.jpg',
+  image2Url: 'https://cdn.example.com/b.jpg',
+);
+if (result.isMatch) { /* same person */ }
+
+// An image against the stored selfie of an approved session
+await client.compareFaces(
+  secretKey: secretKey,
+  image1Url: 'https://cdn.example.com/a.jpg',
+  sessionId: 'vps_...',
+);
+
+// One image against up to 10 candidates
+final batch = await client.compareFacesBatch(
+  secretKey: secretKey,
+  imageUrl: 'https://cdn.example.com/a.jpg',
+  candidateUrls: ['https://cdn.example.com/b.jpg', 'https://cdn.example.com/c.jpg'],
+);
+final best = batch.bestMatch; // index into candidateUrls, or null
+```
+
+- `result.status` is `matched`, `review`, `notMatched` or `noFace`. Branch on the status, not the score; treat `review` as not matched unless a person checks it.
+- Images must be public `https` URLs of upright JPEG, PNG or WebP photos with exactly one face.
+- No liveness check runs: a photo of a person matches that person.
+- A failed call throws `VerifyPassException` with `code` (`VALIDATION_ERROR`, `INVALID_API_KEY`, `SESSION_NOT_FOUND`, `MULTIPLE_FACES_DETECTED`, `RATE_LIMITED`, `PROVIDER_UNAVAILABLE`), `statusCode`, `details` (`field`, `faceCount`) and `retryAfterSeconds` on 429. Bad arguments throw `ArgumentError` before any request. Calls are never retried automatically.
+- In a batch, a bad candidate has `isError` set with `errorCode` and `errorMessage`; the others still return.
+
+---
+
 ## Handling Outcomes & Reason Codes
 
 The `VerificationStatusResponse` object provides convenience getters:
@@ -271,6 +316,8 @@ The `VerificationStatusResponse` object provides convenience getters:
 | `isManualReview`| `bool` | `true` if images require human reviewer inspection |
 | `isRejected` | `bool` | `true` if verification failed or was rejected |
 | `reasonCodes` | `List<String>`| Safe actionable reason codes returned to the user |
+
+`VerificationResult.effectiveStatus` applies the 60% rule on the client: `approved` when liveness and selfie scores are both above 0.60, `retry_required` when either is at or below it. A server status of `rejected`, `failed`, `expired` or `cancelled` is final and is never turned into a retry. Treat the server-verified result from your backend as the source of truth.
 
 Common User-Safe Reason Codes:
 - `LIVENESS_FAILED`: Liveness check failed (e.g. photo of photo, spoof detected).

@@ -404,7 +404,7 @@ The pipeline automatically validates both tiers before completing promotion:
 
 ### AWS Smoke Suite (`deploy/aws.cjs`):
 1. **Worker Health & Commit Verification**: Invokes `WorkerFunctionArn` directly with `{"type":"health"}`. Confirms `worker.ok === true` and `worker.release.commit` matches the deployed commit SHA.
-2. **Public API Identity**: Fetches `https://api.example.com/health` (or Lambda Function URL on initial bring-up). Asserts HTTP 200 and commit SHA equality.
+2. **Public API Identity**: Fetches `https://api.example.com/v1/health` (or Lambda Function URL on initial bring-up). Asserts HTTP 200 and commit SHA equality.
 3. **CORS Validation**: Sends `OPTIONS` preflight requests from each origin configured in `CORS_ORIGINS` to `POST /v1/verification-sessions`. Verifies `Access-Control-Allow-Origin` matches each exact origin.
 
 ### cPanel Smoke Suite (`deploy/cpanel.cjs`):

@@ -148,7 +148,19 @@ void main() {
       );
       expect(lowSelfieResult.meetsSixtyPercentThreshold, isFalse);
       expect(lowSelfieResult.shouldPromptRetry, isTrue);
-      expect(lowSelfieResult.effectiveStatus, 'retry_required');
+      // A terminal server decision is never softened into a retry.
+      expect(lowSelfieResult.effectiveStatus, 'rejected');
+
+      final lowSelfieReview = VerificationResult(
+        success: true,
+        sessionId: 'vps_4',
+        status: 'manual_review',
+        reasonCodes: [],
+        livenessScore: 0.75,
+        selfieScore: 0.58,
+        raw: {},
+      );
+      expect(lowSelfieReview.effectiveStatus, 'retry_required');
     });
   });
 

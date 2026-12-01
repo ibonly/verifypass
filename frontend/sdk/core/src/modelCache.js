@@ -4,7 +4,7 @@
 // Uses browser CacheStorage (window.caches) with fallback to direct fetch.
 // Enables instant sub-second cold starts on low-bandwidth mobile devices.
 
-const DEFAULT_CACHE_NAME = "verifypass-models-policy-v2";
+const DEFAULT_CACHE_NAME = "verifypass-models-v1";
 
 /**
  * Fetch a binary model file with CacheStorage caching.

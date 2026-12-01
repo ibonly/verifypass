@@ -65,7 +65,7 @@ Serve over HTTPS and keep `VERIFYPASS_SECRET_KEY` in the server environment only
 | `VERIFYPASS_API_BASE` | server only | VerifyPass API origin. Defaults to the live test API. |
 | `PORT` | server only | Port for `npm start`. |
 | `VITE_VP_PUBLIC_KEY` | browser | Optional public key. When unset, the widget uses token-only auth. |
-| `VITE_VP_API_BASE` | browser | Optional API override for dev proxies or legacy tokens. v1 tokens carry their API origin. |
+| `VITE_VP_API_BASE` | browser | Optional API override for dev proxies. v1 tokens carry their API origin. |
 
 ## Vite note
 

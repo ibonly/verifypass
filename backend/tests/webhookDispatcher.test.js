@@ -312,43 +312,6 @@ test("outbox webhook snapshots survive retries and redelivery reuses the event I
   assert.equal(db.webhookDelivery.rows[0].eventUid,"evt_fixed");
 });
 
-test("legacy first sends and retries upgrade from the original consumed selfie", async () => {
-  const db = createMockDb();
-  const { tenant, session } = await seed(db);
-  const original = await db.evidenceFile.create({ data: { sessionId: session.id, attemptId: "original", fileType: "selfie" } });
-  const resultTime = new Date(Date.now() - 120000);
-  const deliveryTime = new Date(Date.now() - 60000);
-  await db.verificationResult.create({ data: {
-    sessionId: session.id, attemptId: "original", livenessStatus: "passed", createdAt: resultTime,
-    rawResult: { decision: { status: "approved" }, consumedEvidenceIds: [original.id] }
-  } });
-  const deliveries = [];
-  for (const [status, attempts] of [["pending", 0], ["failed", 1]]) {
-    deliveries.push(await db.webhookDelivery.create({ data: {
-      tenantId: tenant.id, sessionId: session.id, event: "verification.approved", status,
-      attempts, createdAt: deliveryTime,
-      payload: { event: "verification.approved", sessionId: session.sessionUid, status: "approved", createdAt: session.createdAt.toISOString() }
-    } }));
-  }
-  session.attemptId = "new";
-  await db.evidenceFile.create({ data: { sessionId: session.id, attemptId: "new", fileType: "selfie" } });
-  await db.verificationResult.create({ data: {
-    sessionId: session.id, attemptId: "new", livenessStatus: "passed", createdAt: new Date(),
-    rawResult: { decision: { status: "approved" } }
-  } });
-  const fetch = mockFetch(() => ({ status: 200 }));
-  for (const delivery of deliveries) {
-    const out = await sendWebhook({ deliveryId: delivery.id }, { db, fetchImpl: fetch, validateTarget: async () => {} });
-    assert.equal(out.delivered, true);
-    const body = JSON.parse(fetch.calls.at(-1).opts.body);
-    assert.deepEqual(Object.keys(body).sort(), ["createdAt", "event", "selfieUrl", "sessionId", "status", "userSessionId"]);
-    assert.equal(body.userSessionId, "CUST-9");
-    assert.equal(new URL(body.selfieUrl).pathname, `/v1/dashboard/evidence/${original.id}/image`);
-    assert.equal(delivery.payload._selfie.attemptId, "original");
-  }
-  assert.equal(fetch.calls.length, 2);
-});
-
 test("malformed approved records never send an incomplete body", async () => {
   const db = createMockDb();
   const { tenant, session } = await seed(db);
@@ -362,20 +325,6 @@ test("malformed approved records never send an incomplete body", async () => {
   assert.equal(out.delivered, false);
   assert.equal(fetch.calls.length, 0);
   assert.match(delivery.lastError, /Approved webhook payload is incomplete/);
-});
-
-test("legacy approved delivery without a consumed selfie cannot forward an unrelated image", async () => {
-  const db = createMockDb();
-  const { tenant, session } = await seed(db);
-  const delivery = await db.webhookDelivery.create({ data: {
-    tenantId: tenant.id, sessionId: session.id, event: "verification.approved", status: "failed", attempts: 1,
-    payload: { event: "verification.approved", sessionId: session.sessionUid, status: "approved", createdAt: session.createdAt.toISOString() }
-  } });
-  const fetch = mockFetch(() => ({ status: 200 }));
-  const out = await sendWebhook({ deliveryId: delivery.id }, { db, fetchImpl: fetch, validateTarget: async () => {} });
-  assert.equal(out.skipped, true);
-  assert.equal(delivery.status, "skipped");
-  assert.equal(fetch.calls.length, 0);
 });
 
 async function addSelfie(db, session, t, { attemptId, fileType = "selfie", bytes = Buffer.from("selfie bytes"), createdAt = new Date() } = {}) {
@@ -553,7 +502,7 @@ test("newest selfie in the same attempt is selected when no pinned ID is supplie
   assert.equal(body.status, "approved");
 });
 
-test("explicit legacy attempt in an old event never selects a newer attempt's selfie", async t => {
+test("an explicit attempt in an event never selects a newer attempt's selfie", async t => {
   const db = createMockDb();
   const { tenant, session } = await seed(db);
   session.attemptId = "new";

@@ -217,7 +217,7 @@ async function main() {
 ${colors.cyan}───────────────────────────────────────────────────────────────────────────────${colors.reset}
  ${colors.bold}VerifyPass All Services Running${colors.reset} (MongoDB · ${provider} provider)
 ${colors.cyan}───────────────────────────────────────────────────────────────────────────────${colors.reset}
-  ${colors.bold}API Server:${colors.reset}     ${colors.cyan}http://localhost:${PORT}${colors.reset} (/health, /v1)
+  ${colors.bold}API Server:${colors.reset}     ${colors.cyan}http://localhost:${PORT}${colors.reset} (/v1, /v1/health)
   ${colors.bold}Dashboard:${colors.reset}      ${colors.magenta}http://localhost:${DASHBOARD_PORT}${colors.reset}
   ${colors.bold}Verify Page:${colors.reset}    ${colors.green}http://localhost:${VERIFY_PORT}${colors.reset}
   ${colors.bold}Sample App:${colors.reset}     ${colors.blue}http://localhost:${SAMPLE_PORT}${colors.reset}

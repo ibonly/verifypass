@@ -1,6 +1,6 @@
 {
   "name": "@verifypass/sdk-js",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "VerifyPass browser SDK: <verifypass-liveness> custom element, hosted embed and headless controller. Self-contained bundles, zero runtime dependencies.",
   "main": "dist/index.mjs",
   "module": "dist/index.mjs",
@@ -16,6 +16,11 @@
       "import": "./dist/element.mjs",
       "default": "./dist/element.mjs"
     },
+    "./server": {
+      "types": "./server.d.ts",
+      "require": "./dist/server.cjs",
+      "default": "./dist/server.cjs"
+    },
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
@@ -23,7 +28,8 @@
     "dist",
     "types",
     "index.d.ts",
-    "element.d.ts"
+    "element.d.ts",
+    "server.d.ts"
   ],
   "sideEffects": [
     "./dist/element.mjs",

@@ -1,3 +1,5 @@
+import 'client.dart' show defaultLiveHostedBase;
+
 enum VerificationType {
   idAndFace('ID_AND_FACE', 'ID + Face (document, liveness, selfie)'),
   faceOnly('FACE_ONLY', 'Face only (liveness, selfie)'),
@@ -298,6 +300,211 @@ class VerificationResult with VerificationOutcomeScoring {
       completedAt: json['completedAt'] != null
           ? DateTime.tryParse(json['completedAt'].toString())
           : null,
+      raw: json,
+    );
+  }
+}
+
+/// Most candidates one `compareFacesBatch` call accepts.
+const int faceCompareMaxCandidates = 10;
+
+/// Verdict of a standalone face comparison.
+enum FaceCompareStatus {
+  matched('matched'),
+  review('review'),
+  notMatched('not_matched'),
+  noFace('no_face'),
+
+  /// Batch only: this candidate could not be compared.
+  error('error'),
+
+  /// A status this SDK version does not know. Treat it as not matched.
+  unknown('unknown');
+
+  final String value;
+
+  const FaceCompareStatus(this.value);
+
+  static FaceCompareStatus fromValue(String? value) {
+    return FaceCompareStatus.values.firstWhere(
+      (s) => s.value == value,
+      orElse: () => FaceCompareStatus.unknown,
+    );
+  }
+}
+
+/// What the detector saw in one image.
+class FaceInfo {
+  /// Faces found (0 when the status is `no_face`).
+  final int count;
+
+  /// Width of the face in pixels; small faces give less reliable scores.
+  final double? widthPx;
+
+  /// Degrees the image was turned to find a face (0, 90, 180 or 270).
+  final int rotated;
+
+  const FaceInfo({required this.count, this.widthPx, this.rotated = 0});
+
+  factory FaceInfo.fromJson(Map<String, dynamic>? json) {
+    return FaceInfo(
+      count: (json?['count'] as num?)?.toInt() ?? 0,
+      widthPx: (json?['widthPx'] as num?)?.toDouble(),
+      rotated: (json?['rotated'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Score bands of the engine that answered. Scores are only comparable
+/// against these, never against a fixed number.
+class FaceCompareThresholds {
+  final double reject;
+  final double pass;
+
+  const FaceCompareThresholds({required this.reject, required this.pass});
+
+  factory FaceCompareThresholds.fromJson(Map<String, dynamic>? json) {
+    return FaceCompareThresholds(
+      reject: (json?['reject'] as num?)?.toDouble() ?? 0,
+      pass: (json?['pass'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+Map<String, dynamic>? _asMap(Object? value) =>
+    value is Map<String, dynamic> ? value : null;
+
+List<String> _asStrings(Object? value) =>
+    value is List ? value.map((e) => e.toString()).toList() : <String>[];
+
+/// Result of `VerifyPassClient.compareFaces`.
+class FaceCompareResult {
+  final FaceCompareStatus status;
+
+  /// Similarity on the engine's own scale; null when a face is missing.
+  final double? score;
+
+  /// `NO_FACE_*`, `ROTATED_*`, `SMALL_FACE_*`.
+  final List<String> warnings;
+
+  /// `url` or `session`.
+  final String reference;
+  final FaceInfo image1;
+  final FaceInfo image2;
+  final FaceCompareThresholds thresholds;
+  final String? provider;
+  final String? modelVersion;
+  final Map<String, dynamic> raw;
+
+  const FaceCompareResult({
+    required this.status,
+    this.score,
+    this.warnings = const [],
+    this.reference = 'url',
+    required this.image1,
+    required this.image2,
+    required this.thresholds,
+    this.provider,
+    this.modelVersion,
+    this.raw = const {},
+  });
+
+  /// True only for an outright match. `review` is not a match.
+  bool get isMatch => status == FaceCompareStatus.matched;
+
+  factory FaceCompareResult.fromJson(Map<String, dynamic> json) {
+    final faces = _asMap(json['faces']);
+    return FaceCompareResult(
+      status: FaceCompareStatus.fromValue(json['status'] as String?),
+      score: (json['score'] as num?)?.toDouble(),
+      warnings: _asStrings(json['warnings']),
+      reference: (json['reference'] as String?) ?? 'url',
+      image1: FaceInfo.fromJson(_asMap(faces?['image1'])),
+      image2: FaceInfo.fromJson(_asMap(faces?['image2'])),
+      thresholds: FaceCompareThresholds.fromJson(_asMap(json['thresholds'])),
+      provider: json['provider'] as String?,
+      modelVersion: json['modelVersion'] as String?,
+      raw: json,
+    );
+  }
+}
+
+/// One candidate of a batch comparison.
+class FaceCompareBatchItem {
+  /// Position in the `candidateUrls` you sent.
+  final int index;
+  final FaceCompareStatus status;
+  final double? score;
+  final List<String> warnings;
+  final FaceInfo? face;
+
+  /// Set when [isError]: why this candidate could not be compared.
+  final String? errorCode;
+  final String? errorMessage;
+
+  const FaceCompareBatchItem({
+    required this.index,
+    required this.status,
+    this.score,
+    this.warnings = const [],
+    this.face,
+    this.errorCode,
+    this.errorMessage,
+  });
+
+  bool get isError => status == FaceCompareStatus.error;
+  bool get isMatch => status == FaceCompareStatus.matched;
+
+  factory FaceCompareBatchItem.fromJson(Map<String, dynamic> json) {
+    final error = _asMap(json['error']);
+    final face = _asMap(json['face']);
+    return FaceCompareBatchItem(
+      index: (json['index'] as num?)?.toInt() ?? 0,
+      status: FaceCompareStatus.fromValue(json['status'] as String?),
+      score: (json['score'] as num?)?.toDouble(),
+      warnings: _asStrings(json['warnings']),
+      face: face == null ? null : FaceInfo.fromJson(face),
+      errorCode: error?['code']?.toString(),
+      errorMessage: error?['message']?.toString(),
+    );
+  }
+}
+
+/// Result of `VerifyPassClient.compareFacesBatch`.
+class FaceCompareBatchResult {
+  /// Index into `candidateUrls` of the best outright match, or null.
+  final int? bestMatch;
+  final FaceInfo probe;
+  final List<FaceCompareBatchItem> results;
+  final FaceCompareThresholds thresholds;
+  final String? provider;
+  final String? modelVersion;
+  final Map<String, dynamic> raw;
+
+  const FaceCompareBatchResult({
+    this.bestMatch,
+    required this.probe,
+    required this.results,
+    required this.thresholds,
+    this.provider,
+    this.modelVersion,
+    this.raw = const {},
+  });
+
+  factory FaceCompareBatchResult.fromJson(Map<String, dynamic> json) {
+    final results = json['results'];
+    return FaceCompareBatchResult(
+      bestMatch: (json['bestMatch'] as num?)?.toInt(),
+      probe: FaceInfo.fromJson(_asMap(json['probe'])),
+      results: results is List
+          ? results
+              .whereType<Map<String, dynamic>>()
+              .map(FaceCompareBatchItem.fromJson)
+              .toList()
+          : <FaceCompareBatchItem>[],
+      thresholds: FaceCompareThresholds.fromJson(_asMap(json['thresholds'])),
+      provider: json['provider'] as String?,
+      modelVersion: json['modelVersion'] as String?,
       raw: json,
     );
   }
