@@ -101,7 +101,11 @@ function runtimeSecret(value) {
   if (value.LIVENESS_ENFORCE_RELEASE_VALIDATION !== undefined) secret.LIVENESS_ENFORCE_RELEASE_VALIDATION = String(value.LIVENESS_ENFORCE_RELEASE_VALIDATION);
   // Optional: without a key the backend sends nothing to New Relic.
   if (value.NEW_RELIC_LICENSE_KEY) {
-    secret.NEW_RELIC_LICENSE_KEY = required(value, "NEW_RELIC_LICENSE_KEY", /^[A-Za-z0-9]{32,64}$/);
+    // The error describes the shape, never the value, so a rejected key can be fixed from the deploy log.
+    const key = typeof value.NEW_RELIC_LICENSE_KEY === "string" ? stripQuotes(value.NEW_RELIC_LICENSE_KEY) : "";
+    if (/^NR(AK|IQ|JS|AA)-/.test(key)) throw new Error(`NEW_RELIC_LICENSE_KEY is a ${key.slice(0, 4)} key; the Log API needs the license (ingest) key`);
+    if (!/^[A-Za-z0-9_-]{20,128}$/.test(key)) throw new Error(`Invalid NEW_RELIC_LICENSE_KEY: ${typeof value.NEW_RELIC_LICENSE_KEY}, ${key.length} characters, ${/^[A-Za-z0-9_-]*$/.test(key) ? "length must be 20 to 128" : "contains characters other than letters, digits, - and _"}`);
+    secret.NEW_RELIC_LICENSE_KEY = key;
     secret.NEW_RELIC_REGION = value.NEW_RELIC_REGION === undefined ? "us" : required(value, "NEW_RELIC_REGION", /^(us|eu)$/);
   }
   if (Buffer.byteLength(JSON.stringify(secret)) > 2700) throw new Error("Runtime secret values exceed the reserved Lambda environment budget; reduce receipts or externalize receipt storage before release");
