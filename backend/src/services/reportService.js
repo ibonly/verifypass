@@ -79,6 +79,58 @@ async function auditExport(scopedDb, { days = 30 } = {}) {
   return rows.map(auditRow);
 }
 
+const FACE_COMPARE_CALLS = ["face_compare.performed", "face_compare.failed", "face_compare.revalidated"];
+
+/**
+ * Standalone face compare calls, newest first: API calls, failures and dashboard
+ * revalidations, each with its reviewer decisions (dashboard log + CSV).
+ * Audit rows are immutable, so a decision is its own row pointing at the call.
+ */
+async function faceCompareLog(scopedDb, { days = 30 } = {}) {
+  const { from } = rangeFilter(days);
+  const [rows, reviewRows] = await Promise.all([
+    scopedDb.auditLogs.list({ action: { in: FACE_COMPARE_CALLS }, createdAt: { gte: from } }, { orderBy: { createdAt: "desc" }, take: 500 }),
+    // a decision is always newer than its call, so the same window covers it
+    // shortcut: oldest 2000 decisions in the window; past that the newest are dropped. Query per call ID when review volume gets there.
+    scopedDb.auditLogs.list({ action: "face_compare.reviewed", createdAt: { gte: from } }, { orderBy: { createdAt: "asc" }, take: 2000 })
+  ]);
+  const reviews = new Map();
+  for (const r of reviewRows) {
+    const callId = r.metadata?.callId;
+    if (!reviews.has(callId)) reviews.set(callId, []);
+    reviews.get(callId).unshift({ decision: r.metadata.decision, note: r.metadata.note, reviewer: r.metadata.reviewer || r.actorId, createdAt: new Date(r.createdAt).toISOString() });
+  }
+  return rows.map((a) => {
+    const m = a.metadata || {};
+    const failed = a.action === "face_compare.failed" || Boolean(m.code); // a failed revalidation carries a code too
+    const history = reviews.get(String(a.id)) || [];
+    return {
+      id: String(a.id),
+      createdAt: a.createdAt ? new Date(a.createdAt).toISOString() : null,
+      mode: m.mode || null,
+      outcome: failed ? "error" : (m.status || (m.bestMatch != null ? "matched" : "no_match")),
+      score: m.score ?? null,
+      errorCode: failed ? m.code : null,
+      detail: failed ? m.message : (m.mode === "batch" ? `${m.comparisons}/${m.candidates} candidates compared${m.bestMatch != null ? `, best match index ${m.bestMatch}` : ""}` : (m.warnings || []).join(" ")),
+      // only API calls are metered; a dashboard revalidation is not billed
+      comparisons: a.action === "face_compare.performed" ? Number(m.comparisons) || 0 : 0,
+      hosts: (m.hosts || []).join(" "),
+      referenceSessionId: m.referenceSessionId || null,
+      apiKey: a.actorId,
+      ipAddress: a.ipAddress,
+      provider: m.provider || null,
+      modelVersion: m.modelVersion || null,
+      field: m.field || null,
+      thresholds: m.thresholds || null,
+      images: m.images || null,
+      request: m.request || null,
+      revalidationOf: m.revalidationOf || null,
+      reviewDecision: history[0]?.decision || null,
+      reviews: history
+    };
+  });
+}
+
 function auditRow(a) {
   return {
     id: String(a.id),
@@ -145,10 +197,11 @@ async function usageSummary(scopedDb, { months = 6 } = {}) {
   const BILLABLE = ["approved", "rejected", "manual_review"];
   const sessions = await scopedDb.sessions.list({ createdAt: { gte: since } }, { take: 50000 });
   const byMonth = new Map();
+  const newMonth = (month) => ({ month, total: 0, billable: 0, approved: 0, rejected: 0, manual_review: 0, failed: 0, faceCompares: 0, byType: {} });
   for (const s of sessions) {
     const key = new Date(s.createdAt).toISOString().slice(0, 7); // YYYY-MM
     if (!byMonth.has(key)) {
-      byMonth.set(key, { month: key, total: 0, billable: 0, approved: 0, rejected: 0, manual_review: 0, failed: 0, byType: {} });
+      byMonth.set(key, newMonth(key));
     }
     const m = byMonth.get(key);
     m.total++;
@@ -156,6 +209,14 @@ async function usageSummary(scopedDb, { months = 6 } = {}) {
     if (m[s.status] != null && typeof m[s.status] === "number") m[s.status]++;
     const t = s.verificationType || "ID_AND_FACE";
     m.byType[t] = (m.byType[t] || 0) + 1;
+  }
+  // Standalone face compares, metered from audit rows.
+  // shortcut: audit writes are best-effort (failures are swallowed), so this can under-count; move to a dedicated counter before billing on it.
+  const compares = await scopedDb.auditLogs.list({ action: "face_compare.performed", createdAt: { gte: since } }, { take: 50000 });
+  for (const c of compares) {
+    const key = new Date(c.createdAt).toISOString().slice(0, 7);
+    if (!byMonth.has(key)) byMonth.set(key, newMonth(key));
+    byMonth.get(key).faceCompares += Number(c.metadata?.comparisons) || 0;
   }
   return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
 }
@@ -191,4 +252,4 @@ async function scoreDistribution(scopedDb, { days = 90 } = {}) {
   return rows;
 }
 
-module.exports = { dailyVolume, topReasons, webhookFailures, riskEvents, auditExport, customerHistory, usageSummary, scoreDistribution };
+module.exports = { dailyVolume, topReasons, webhookFailures, riskEvents, auditExport, customerHistory, usageSummary, scoreDistribution, faceCompareLog, FACE_COMPARE_CALLS };

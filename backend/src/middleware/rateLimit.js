@@ -138,6 +138,16 @@ function standardLimiters() {
     captures: make({
       windowMs: 60_000, max: 60, name: "captures",
       keyFn: (req) => `tnt:${req.tenant?.id ?? ipKey(req)}`
+    }),
+    // standalone face compare: inference runs inside the API process, so keep it tight
+    faceCompare: make({
+      windowMs: 60_000, max: 20, name: "face_compare",
+      keyFn: (req) => `tnt:${req.tenant?.id ?? ipKey(req)}`
+    }),
+    // one batch call runs up to 10 compares, and the limiter cannot weigh by size
+    faceCompareBatch: make({
+      windowMs: 60_000, max: 5, name: "face_compare_batch",
+      keyFn: (req) => `tnt:${req.tenant?.id ?? ipKey(req)}`
     })
   };
 }

@@ -116,7 +116,7 @@ const CHALLENGE_SOFT_FLOOR = Number(process.env.CHALLENGE_SOFT_FLOOR || 0.2);
 function computeFrameBinding(secret, nonce, action, checksum, context) {
   return crypto
     .createHmac("sha256", String(secret))
-    .update(context ? JSON.stringify(["v2", nonce, action, checksum, context]) : `${nonce}:${action}:${checksum}`)
+    .update(context ? JSON.stringify(["v1", nonce, action, checksum, context]) : `${nonce}:${action}:${checksum}`)
     .digest("hex");
 }
 

@@ -113,7 +113,8 @@ test("session validation rejects bad payloads", httpOpts, async (t) => {
 });
 
 test("health endpoint is public", httpOpts, async () => {
-  const res = await request(app).get("/health");
+  const res = await request(app).get("/v1/health");
   assert.equal(res.status, 200);
   assert.equal(res.body.status, "ok");
+  assert.equal((await request(app).get("/health")).status, 404, "every route is under /v1");
 });

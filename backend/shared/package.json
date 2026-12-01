@@ -1,6 +1,6 @@
 {
   "name": "@verifypass/shared",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "main": "src/index.js",
   "scripts": {
     "test": "node --test tests/*.test.js"

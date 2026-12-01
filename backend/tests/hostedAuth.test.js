@@ -47,7 +47,7 @@ test("hosted mode: valid token resolves the session's tenant", async (t) => {
   assert.equal(req.apiKey.prefix, "hosted");
 });
 
-test("hosted mode: token accepted via query (status polling)", async (t) => {
+test("hosted mode: a token in the query string is refused (it would land in access logs)", async (t) => {
   const { created } = await setup();
   t.after(() => setDb(null));
   const { err } = await runMiddleware({
@@ -55,7 +55,7 @@ test("hosted mode: token accepted via query (status polling)", async (t) => {
     params: { sessionId: created.sessionId },
     query: { sdkToken: created.sdkToken }
   });
-  assert.equal(err, null);
+  assert.equal(err?.code, "INVALID_API_KEY");
 });
 
 test("hosted mode: wrong token, wrong session, missing token all 401", async (t) => {

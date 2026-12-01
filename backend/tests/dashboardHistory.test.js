@@ -53,18 +53,16 @@ test("current attempt and historical results never share unrelated evidence", as
   assert.equal((await get("/sessions/session/results")).body.results[0].resultId, result.id);
 });
 
-test("legacy results stay unbound and foreign results cannot be selected", async context => {
+test("a result with no attempt shows no evidence, and foreign results cannot be selected", async context => {
   const { db, session, get } = await fixture(context);
-  const legacy = await db.verificationResult.create({ data: { sessionId: session.id, rawResult: {}, faceMatchStatus: "matched", faceMatchScore: null } });
+  const unbound = await db.verificationResult.create({ data: { sessionId: session.id, rawResult: {}, faceMatchStatus: "matched", faceMatchScore: null } });
   const foreign = await db.verificationResult.create({ data: { sessionId: "other-session", rawResult: {} } });
   const old = await db.evidenceFile.create({ data: { sessionId: session.id, fileType: "selfie" } });
   await db.evidenceFile.create({ data: { sessionId: session.id, attemptId: "current", fileType: "selfie" } });
-  const detail = await get(`/sessions/session?resultId=${legacy.id}`);
-  assert.equal(detail.body.legacyResult, true);
+  const detail = await get(`/sessions/session?resultId=${unbound.id}`);
   assert.equal(detail.body.status, "unknown");
-  const files = await get(`/sessions/session/evidence?resultId=${legacy.id}`);
-  assert.equal(files.body.attribution, "legacy-unbound");
-  assert.deepEqual(files.body.evidence.map(file => file.evidenceId), [old.id]);
+  const files = await get(`/sessions/session/evidence?resultId=${unbound.id}`);
+  assert.deepEqual(files.body.evidence, [], "an evidence row without an attempt is never attributed");
   assert.equal((await get(`/sessions/session?resultId=${foreign.id}`)).status, 404);
   assert.equal((await get(`/sessions/session/evidence?resultId=${foreign.id}`)).status, 404);
   assert.equal((await get("/sessions/session?resultId=invalid")).status, 400);

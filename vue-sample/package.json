@@ -1,6 +1,6 @@
 {
   "name": "verifypass-vue-sample",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Third-party Vue 3 app that embeds the VerifyPass <verifypass-liveness> web component",
   "type": "module",

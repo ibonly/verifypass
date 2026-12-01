@@ -21,6 +21,7 @@ const ERROR_CODES = {
   RATE_LIMITED: { http: 429, message: "Too many requests" },
   FORBIDDEN: { http: 403, message: "Not allowed" },
   NOT_FOUND: { http: 404, message: "Resource not found" },
+  PROVIDER_UNAVAILABLE: { http: 503, message: "Face comparison provider is unavailable; retry later" },
   INTERNAL_ERROR: { http: 500, message: "Internal server error" }
 };
 

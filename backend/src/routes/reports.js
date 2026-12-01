@@ -110,8 +110,38 @@ router.get("/usage", async (req, res, next) => {
     await logExport(req, "usage");
     send(res, req, {
       name: "usage", rows, wrap: "months",
-      columns: ["month", "total", "billable", "approved", "rejected", "manual_review", "failed"]
+      columns: ["month", "total", "billable", "approved", "rejected", "manual_review", "failed", "faceCompares"]
         .map((k) => ({ key: k, header: k }))
+    });
+  } catch (err) { next(err); }
+});
+
+// GET /v1/reports/face-compares?days=30&format=csv — standalone face compare call log
+// (newest 500, failures included) plus the effective config the integration runs with.
+router.get("/face-compares", async (req, res, next) => {
+  try {
+    const calls = await reports.faceCompareLog(req.scopedDb, { days: req.query.days });
+    await logExport(req, "face-compares");
+    if (String(req.query.format).toLowerCase() === "csv") {
+      return send(res, req, {
+        name: "face-compares", rows: calls,
+        columns: ["createdAt", "mode", "outcome", "score", "errorCode", "detail", "comparisons", "hosts", "referenceSessionId", "apiKey", "ipAddress", "provider", "modelVersion", "revalidationOf", "reviewDecision"]
+          .map((k) => ({ key: k, header: k }))
+      });
+    }
+    const { resolveThresholds } = require("@verifypass/shared");
+    const provider = require("../worker/config").provider;
+    const { reject, pass } = resolveThresholds(req.tenant.settings || {}, provider).faceMatch;
+    const byOutcome = {};
+    for (const c of calls) byOutcome[c.outcome] = (byOutcome[c.outcome] || 0) + 1;
+    res.json({
+      success: true, calls, byOutcome,
+      comparisons: calls.reduce((n, c) => n + c.comparisons, 0),
+      config: {
+        provider, thresholds: { reject, pass },
+        maxCandidates: require("../services/faceCompareService").MAX_CANDIDATES,
+        maxImageBytes: require("../lib/fetchImage").MAX_BYTES
+      }
     });
   } catch (err) { next(err); }
 });

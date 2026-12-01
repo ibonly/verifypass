@@ -1,6 +1,6 @@
 {
   "name": "@verifypass/react",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "VerifyPass verification widget for React",
   "main": "dist/index.mjs",
   "module": "dist/index.mjs",

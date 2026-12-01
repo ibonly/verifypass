@@ -161,7 +161,7 @@ router.get("/:sessionId/status", ...sdkAuth, async (req, res, next) => {
     const session = await req.scopedDb.sessions.findByUid(req.params.sessionId);
     if (!session) throw new AppError("SESSION_NOT_FOUND");
     const { verifySessionSdkToken } = require("../services/sessionService");
-    const sdkTokenIn = req.headers["x-vp-sdk-token"] || req.query.sdkToken;
+    const sdkTokenIn = req.headers["x-vp-sdk-token"];
     if (!verifySessionSdkToken(session, sdkTokenIn)) {
       throw new AppError("INVALID_API_KEY", "invalid SDK token for this session");
     }
@@ -233,7 +233,7 @@ router.get("/:sessionId/challenge", ...sdkAuth, async (req, res, next) => {
     const session = await req.scopedDb.sessions.findByUid(req.params.sessionId);
     if (!session) throw new AppError("SESSION_NOT_FOUND");
     const { verifySdkToken, verifySessionSdkToken, issueHandoffToken, tokenApiUrl } = require("../services/sessionService");
-    const sdkTokenIn = req.headers["x-vp-sdk-token"] || req.query.sdkToken;
+    const sdkTokenIn = req.headers["x-vp-sdk-token"];
     if (!verifySessionSdkToken(session, sdkTokenIn)) {
       throw new AppError("INVALID_API_KEY", "invalid SDK token for this session");
     }
