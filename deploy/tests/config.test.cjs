@@ -49,7 +49,10 @@ test("runtime secrets require receipts and explicit bounded database pools", () 
   assert.throws(() => runtimeSecret({ ...secret, LIVENESS_VALIDATION_RECEIPTS: "[]" }));
   assert.equal(runtimeSecret(secret).NEW_RELIC_LICENSE_KEY, undefined);
   assert.deepEqual((({ NEW_RELIC_LICENSE_KEY, NEW_RELIC_REGION }) => ({ NEW_RELIC_LICENSE_KEY, NEW_RELIC_REGION }))(runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: "n".repeat(40) })), { NEW_RELIC_LICENSE_KEY: "n".repeat(40), NEW_RELIC_REGION: "us" });
-  assert.throws(() => runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: "short" }));
+  assert.throws(() => runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: "short" }), /5 characters, length must be 20 to 128/);
+  assert.throws(() => runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: "NRAK-" + "A".repeat(27) }), /is a NRAK key/);
+  assert.throws(() => runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: "n".repeat(39) + " x" }), /contains characters other than/);
+  assert.equal(runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: `"NRII-${"a".repeat(32)}"` }).NEW_RELIC_LICENSE_KEY, "NRII-" + "a".repeat(32));
   assert.throws(() => runtimeSecret({ ...secret, NEW_RELIC_LICENSE_KEY: "n".repeat(40), NEW_RELIC_REGION: "apac" }));
   assert.throws(() => runtimeSecret({ ...secret, DATABASE_URL: "mongodb://localhost/db" }));
   for (const query of ["maxPoolSize=0", "maxPoolSize=999", "maxPoolSize=5&tls=false", "maxPoolSize=5&tlsInsecure=true"]) assert.throws(() => runtimeSecret({ ...secret, DATABASE_URL: "mongodb+srv://cluster.example.com/db?" + query }));
