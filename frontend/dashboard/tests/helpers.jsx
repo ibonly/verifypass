@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import { render } from "@testing-library/react";
 import { DashboardProvider } from "../src/context/DashboardContext";
 
-export const API = "http://localhost:3000"; // __VP_API_BASE__ under Vitest
+export const API = __VP_API_BASE__; // whatever the build points at: CI sets VP_API_BASE
 
 /** For tests that deliberately crash a component: React logs the caught error. */
 export function expectConsoleErrors() { globalThis.__expectConsoleErrors = true; }
