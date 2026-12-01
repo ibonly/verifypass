@@ -203,6 +203,9 @@ async function main() {
     EvidenceEncryptionKey: secrets.EVIDENCE_ENCRYPTION_KEY,
     LivenessValidationReceipts: secrets.LIVENESS_VALIDATION_RECEIPTS,
     EmailApiKey: secrets.EMAIL_API_KEY,
+    // Always passed: an omitted parameter keeps its previous value, so removing the key would not stop the logs.
+    NewRelicLicenseKey: secrets.NEW_RELIC_LICENSE_KEY || "",
+    NewRelicRegion: secrets.NEW_RELIC_REGION || "us",
     BuildCommit: config.commit,
     CorsOrigins: config.cors.join(","),
     ApiPublicUrl: apiPublicUrl,

@@ -561,6 +561,10 @@ async function runVerificationInternal(payload, { db, provider, evidenceKey, env
 
   const committed = await finalize(db, session, { decision, resultRow, dispatch, assertActive, selfieId, selfieIds });
   if (!committed) return { skipped: true, reason: "superseded attempt or completed session" };
+  require("../lib/telemetry").info("verification.decided", {
+    tenantId: session.tenantId, sessionId: session.id, attemptId: session.attemptId, actorType: "system", action: "verification.decided",
+    decision: decision.status, riskLevel: decision.riskLevel, reasonCodes: decision.reasonCodes, riskEvent: decision.riskLevel !== "low"
+  });
   return { status: decision.status, reasonCodes: decision.reasonCodes };
 }
 

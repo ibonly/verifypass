@@ -8,6 +8,7 @@ const { generateTotpSecret, verifyTotp, otpauthUrl } = require("../services/totp
 const { requireUser } = require("../middleware/userAuth");
 const { getDb } = require("../lib/db");
 const { audit } = require("../services/auditLogger");
+const telemetry = require("../lib/telemetry");
 // Lazy: emailService is required inside handlers to avoid any load-order
 // cycle with the route graph (mail must never block or break auth).
 const mailer = () => require("../services/emailService");
@@ -23,7 +24,7 @@ function limitAuthSensitive(req, res, next) {
 // Fire-and-forget: mail failures never break the request path. Delivery
 // problems surface in the mail API's own logs/health, not to the end user.
 function notify(promise) {
-  Promise.resolve(promise).catch(err => console.error("email trigger failed:", err.message));
+  Promise.resolve(promise).catch(err => { console.error("email trigger failed:", err.message); telemetry.error("email.trigger_failed", err); });
 }
 
 // Single-use email action tokens stored on the user record (sha256 only).
@@ -84,6 +85,7 @@ router.post("/register", async (req, res, next) => {
     }
     res.status(201).json({ success: true, token: signToken({ userId: String(user.id), role: user.role, ver: user.tokenVersion ?? 0 }), email: user.email, role: user.role, mfaEnrolled: false, emailVerified: false });
   } catch (err) {
+    telemetry.warn("tenant.register_failed", { reason: err.code === "P2002" ? "duplicate_account" : err instanceof AppError ? "invalid_input" : "server_error", correlationId: req.correlationId });
     if (err.code === "P2002") return next(new AppError("VALIDATION_ERROR", "Unable to create account with these details. Try signing in or contact your administrator."));
     next(err);
   }
@@ -255,6 +257,11 @@ router.post("/login", async (req, res, next) => {
       emailVerified: Boolean(user.emailVerifiedAt)
     });
   } catch (err) {
+    // No email is logged. The account id is present only when the address matched a real account.
+    telemetry.warn("user.login_failed", {
+      reason: err.reason || "server_error", correlationId: req.correlationId,
+      tenantId: err.tenantId, actorId: err.userId ? `user:${err.userId}` : undefined
+    });
     next(err);
   }
 });

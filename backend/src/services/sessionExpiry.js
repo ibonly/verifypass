@@ -40,7 +40,10 @@ async function expireSessions(db, { now = new Date(), take = 200 } = {}) {
       } });
       return true;
     });
-    if (committed) expired++;
+    if (committed) {
+      expired++;
+      require("../lib/telemetry").info("session.expired", { tenantId: snapshot.tenantId, sessionId: snapshot.id, actorType: "system", action: "session.expired" });
+    }
   }
   return expired;
 }

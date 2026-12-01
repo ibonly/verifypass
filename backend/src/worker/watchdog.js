@@ -83,6 +83,7 @@ async function failStuckSubmitted(db, { staleMinutes = 30, now = new Date(), enq
       return true;
     });
     if (!committed) continue;
+    require("../lib/telemetry").warn("session.timeout", { tenantId: s.tenantId, sessionId: s.id, actorType: "system", action: "session.timeout" });
     failed++;
   }
   await require("../services/outbox").flushOutbox(db, dispatch);

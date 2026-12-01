@@ -99,6 +99,11 @@ function runtimeSecret(value) {
   if (!Array.isArray(receipts) || !receipts.length) throw new Error("Matching liveness validation receipts are required");
   if (value.CHALLENGE_REQUIRE_IDENTITY !== undefined) secret.CHALLENGE_REQUIRE_IDENTITY = String(value.CHALLENGE_REQUIRE_IDENTITY);
   if (value.LIVENESS_ENFORCE_RELEASE_VALIDATION !== undefined) secret.LIVENESS_ENFORCE_RELEASE_VALIDATION = String(value.LIVENESS_ENFORCE_RELEASE_VALIDATION);
+  // Optional: without a key the backend sends nothing to New Relic.
+  if (value.NEW_RELIC_LICENSE_KEY) {
+    secret.NEW_RELIC_LICENSE_KEY = required(value, "NEW_RELIC_LICENSE_KEY", /^[A-Za-z0-9]{32,64}$/);
+    secret.NEW_RELIC_REGION = value.NEW_RELIC_REGION === undefined ? "us" : required(value, "NEW_RELIC_REGION", /^(us|eu)$/);
+  }
   if (Buffer.byteLength(JSON.stringify(secret)) > 2700) throw new Error("Runtime secret values exceed the reserved Lambda environment budget; reduce receipts or externalize receipt storage before release");
   return secret;
 }

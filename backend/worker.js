@@ -206,10 +206,13 @@ async function tick() {
   if (!job) return;
   const handler = HANDLERS[job.type];
   const heartbeat = setInterval(() => db.jobQueue.updateMany({ where: { id: job.id, status: "running", lockedBy: WORKER_ID }, data: { lockedAt: new Date() } }).catch(err => console.error("LEASE_RENEW_FAILED", err.message)), 15000);
+  const telemetry = require("./src/lib/telemetry");
+  const jobStarted = Date.now();
   try {
     if (!handler) throw new Error(`Unknown job type: ${job.type}`);
     await handler(job.payload);
     await db.jobQueue.updateMany({ where: { id: job.id, status: "running", lockedBy: WORKER_ID }, data: { status: "done" } });
+    telemetry.info("job.completed", { jobType: job.type, jobId: job.id, attempts: job.attempts + 1, durationMs: Date.now() - jobStarted });
   } catch (err) {
     if (/^POLICY_VERSION_MISMATCH/.test(err.message)) {
       // Not this worker's job: hand it back without consuming an attempt so a
@@ -223,6 +226,7 @@ async function tick() {
       return;
     }
     const exhausted = job.attempts + 1 >= job.maxAttempts;
+    telemetry.error("job.failed", err, { jobType: job.type, jobId: job.id, attempts: job.attempts + 1, exhausted, durationMs: Date.now() - jobStarted });
     await db.jobQueue.updateMany({
       where: { id: job.id, status: "running", lockedBy: WORKER_ID },
       data: {
@@ -242,6 +246,7 @@ async function main() {
       await tick();
     } catch (err) {
       console.error("WORKER_TICK_ERROR", err.message);
+      require("./src/lib/telemetry").error("worker.tick_error", err);
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }

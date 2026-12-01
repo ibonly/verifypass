@@ -98,6 +98,7 @@ function createDbRateLimiter({ windowMs, max, keyFn, name = "default", now = Dat
       })
       .catch((err) => {
         console.error("RATE_LIMIT_STORE_ERROR", { name, err: err.message });
+        require("../lib/telemetry").error("rate_limit.store_error", err, { limiter: name });
         if (failClosed) {
           // Login limiter: fail closed during DB errors to prevent credential-stuffing windows
           res.setHeader("Retry-After", Math.ceil(windowMs / 1000));

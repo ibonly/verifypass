@@ -46,11 +46,13 @@ async function createUser({ tenantId, email, password, role }) {
  * failure mode — no user enumeration.
  */
 async function authenticate({ email, password, totp }) {
-  const fail = () => new AppError("FORBIDDEN", "Invalid credentials");
+  // reason is for internal logs only: the response is the same for every failure
+  const fail = (reason, user) => Object.assign(new AppError("FORBIDDEN", "Invalid credentials"), { reason, userId: user?.id, tenantId: user?.tenantId });
   const user = await getDb().user.findFirst({ where: { email: String(email || "").toLowerCase(), status: "active" } });
-  if (!user || !verifyPassword(password || "", user.passwordHash)) throw fail();
+  if (!user) throw fail("unknown_account");
+  if (!verifyPassword(password || "", user.passwordHash)) throw fail("wrong_password", user);
   if (user.mfaSecret) {
-    if (!verifyTotp(user.mfaSecret, totp)) throw fail();
+    if (!verifyTotp(user.mfaSecret, totp)) throw fail(totp ? "wrong_totp" : "totp_required", user);
   }
   return user;
 }

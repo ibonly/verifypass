@@ -39,6 +39,15 @@ Parameters:
     Type: String
     NoEcho: true
     Description: Shared secret for cPanel transactional email API.
+  NewRelicLicenseKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: Optional New Relic license (ingest) key. Empty sends no logs to New Relic.
+  NewRelicRegion:
+    Type: String
+    Default: us
+    AllowedValues: [us, eu]
   BuildCommit:
     Type: String
     AllowedPattern: '[a-f0-9]{40}'
@@ -104,6 +113,8 @@ Globals:
         DASHBOARD_URL: !Ref DashboardUrl
         EMAIL_API_URL: !Ref EmailApiUrl
         EMAIL_API_KEY: !Ref EmailApiKey
+        NEW_RELIC_LICENSE_KEY: !Ref NewRelicLicenseKey
+        NEW_RELIC_REGION: !Ref NewRelicRegion
 
 Conditions:
   HasApiReservedConcurrency: !Not [!Equals [!Ref ApiReservedConcurrency, 0]]
