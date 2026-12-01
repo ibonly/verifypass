@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, setAuth } from "./api";
+import { useDashboard } from "./context/DashboardContext";
 import "./onboarding.css";
 
 const STEPS = [
@@ -12,7 +13,9 @@ const STEPS = [
   ["finish", "Ready to build", "Review your setup"]
 ];
 const TYPE_LABELS = { ID_AND_FACE: "ID document + face", FACE_ONLY: "Face + liveness", ID_ONLY: "ID document only" };
-export default function Onboarding({ onExit, onSelectSession }) {
+export default function Onboarding() {
+  const { selectSession: onSelectSession, navigate } = useDashboard();
+  const onExit = () => navigate("overview");
   const [data, setData] = useState(null);
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -49,7 +52,7 @@ export default function Onboarding({ onExit, onSelectSession }) {
   const save = (path, body) => api(`/v1/onboarding/${path}`, { method: "PUT", body });
   const advance = () => { setStep(s => Math.min(6, s + 1)); setError(""); setNotice(""); };
   const field = name => ({ value: form[name], onChange: e => setForm({ ...form, [name]: e.target.value }) });
-  async function copy(value) { try { await navigator.clipboard.writeText(value); setNotice("Copied to clipboard."); } catch (_) { setError("Clipboard unavailable. Select and copy the value manually."); } }
+  async function copy(value) { try { await navigator.clipboard.writeText(value); setNotice("Copied to clipboard."); } catch { setError("Clipboard unavailable. Select and copy the value manually."); } }
   if (!loaded) return <section className="vp-setup"><h1>Set up your workspace</h1>{error ? <div role="alert" className="vp-error">{error}<button onClick={() => window.location.reload()}>Retry</button></div> : <p role="status">Loading your setup…</p>}</section>;
   const count = Object.values(data.steps).filter(Boolean).length;
   const current = STEPS[step][0];

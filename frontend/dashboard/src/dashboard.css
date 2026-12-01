@@ -1,0 +1,5 @@
+/* Dashboard-wide rules that inline styles cannot express: keyframes and :hover. */
+@keyframes spin { to { transform: rotate(360deg); } }
+.vp-spinner { display: inline-block; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #E5E7EB; border-top-color: #6D28D9; animation: spin .6s linear infinite; }
+.vp-row-link { cursor: pointer; transition: background .1s; }
+.vp-row-link:hover, .vp-row-link:focus-visible { background: #F9FAFB; }
